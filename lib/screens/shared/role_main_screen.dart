@@ -3,23 +3,26 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../../state/app_state.dart';
+import '../../state/auth/auth_state.dart';
 import '../../theme/app_colors.dart';
+import '../../widgets/erp/clear_app_cache_button.dart';
 import '../../widgets/responsive/responsive_layout.dart';
 import '../auth/login_screen.dart';
-import '../profile/profile_screen.dart';
 
 typedef RoleScreensBuilder =
     List<Widget> Function(ValueChanged<int> onMenuSelected);
 typedef RoleFloatingActionButtonBuilder =
     Widget? Function(BuildContext context, int currentIndex);
+typedef RoleTabChangedCallback =
+    FutureOr<void> Function(BuildContext context, int currentIndex);
 
 class RoleMainScreen extends StatefulWidget {
   final String title;
   final String fallbackUsername;
   final List<NavigationDestination> destinations;
   final RoleScreensBuilder screensBuilder;
-  final FutureOr<void> Function(AppState state)? onInitialize;
+  final FutureOr<void> Function(BuildContext context)? onInitialize;
+  final RoleTabChangedCallback? onTabChanged;
   final RoleFloatingActionButtonBuilder? floatingActionButtonBuilder;
   final int initialTabIndex;
 
@@ -30,6 +33,7 @@ class RoleMainScreen extends StatefulWidget {
     required this.destinations,
     required this.screensBuilder,
     this.onInitialize,
+    this.onTabChanged,
     this.floatingActionButtonBuilder,
     this.initialTabIndex = 0,
   });
@@ -53,13 +57,24 @@ class _RoleMainScreenState extends State<RoleMainScreen> {
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      widget.onInitialize?.call(context.read<AppState>());
+      unawaited(_runInitialLoad());
     });
+  }
+
+  Future<void> _runInitialLoad() async {
+    await widget.onInitialize?.call(context);
+    if (!mounted) return;
+    await _notifyTabChanged(_currentIndex);
+  }
+
+  Future<void> _notifyTabChanged(int index) async {
+    await widget.onTabChanged?.call(context, index);
   }
 
   void _changeTab(int index) {
     if (index < 0 || index >= _screens.length || index == _currentIndex) return;
     setState(() => _currentIndex = index);
+    unawaited(_notifyTabChanged(index));
   }
 
   void _redirectToLogin() {
@@ -74,7 +89,7 @@ class _RoleMainScreenState extends State<RoleMainScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isAuthenticated = context.select<AppState, bool>(
+    final isAuthenticated = context.select<AuthState, bool>(
       (state) => state.isAuthenticated,
     );
     if (!isAuthenticated) {
@@ -87,11 +102,13 @@ class _RoleMainScreenState extends State<RoleMainScreen> {
       );
     }
 
-    final subtitle = context.select<AppState, String>((state) {
+    final subtitle = context.select<AuthState, String>((state) {
       final siteName = state.selectedSiteName.trim();
       return siteName.isNotEmpty
           ? siteName
-          : state.currentUser ?? widget.fallbackUsername;
+          : state.selectedSiteCode.trim().isNotEmpty
+          ? state.selectedSiteCode
+          : widget.fallbackUsername;
     });
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -141,19 +158,8 @@ class _RoleMainScreenState extends State<RoleMainScreen> {
           ],
         ),
         actions: [
-          IconButton(
-            tooltip: 'Profile',
-            icon: const Icon(
-              Icons.person_rounded,
-              color: AppColors.primary,
-              size: 22,
-            ),
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => const ProfileScreen()),
-            ),
-          ),
-          const SizedBox(width: 8),
+          const ClearAppCacheButton(boxed: false),
+          const SizedBox(width: 4),
         ],
       ),
       body: Stack(

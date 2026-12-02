@@ -5,10 +5,21 @@ import 'package:provider/provider.dart';
 
 import '../models/sales_order.dart';
 import '../services/native_notification_service.dart';
-import '../state/app_state.dart';
+import '../state/auth/auth_state.dart';
+import '../state/dashboard/dashboard_state.dart';
+import '../state/purchasing/material_request_state.dart';
+import '../state/purchasing/purchase_invoice_state.dart';
+import '../state/purchasing/purchase_order_state.dart';
+import '../state/purchasing/purchase_receipt_state.dart';
+import '../state/selling/sales_order_state.dart';
+import '../state/selling/selling_summary_state.dart';
+import '../state/todo/todo_state.dart';
+import '../state/warehouse/warehouse_stock_state.dart';
 import '../theme/app_colors.dart';
 import '../utils/erp_doc_utils.dart';
 import '../utils/erp_format.dart';
+import '../widgets/erp/clear_app_cache_button.dart';
+import '../utils/erp_error_message.dart';
 import '../widgets/responsive/responsive_layout.dart';
 import '../config/mobile_role_registry.dart';
 import 'auth/login_screen.dart';
@@ -16,16 +27,17 @@ import 'profile/profile_screen.dart';
 import 'shared/module_screen_registry.dart';
 
 import 'tabs/dashboard_tab.dart';
-import 'purchase/purchase_order/create_purchase_order_screen.dart';
-import 'purchase/purchase_invoice/create_purchase_invoice_screen.dart';
-import 'purchase/purchase_receipt/create_purchase_receipt_screen.dart';
-import 'purchase/material_request/create_material_request_screen.dart';
-import 'stock/stock_entry/create_stock_entry_screen.dart';
-import 'sales/sales_order/create_sales_order_screen.dart';
+import 'tabs/employee_attendance_tab.dart';
+import 'buying/purchase_order/create_purchase_order_screen.dart';
+import 'buying/purchase_invoice/create_purchase_invoice_screen.dart';
+import 'buying/purchase_receipt/create_purchase_receipt_screen.dart';
+import 'buying/material_request/create_material_request_screen.dart';
+import 'warehouse/transaction/stock/stock_entry/create_stock_entry_screen.dart';
+import 'warehouse/transaction/stock/stock_entry/stock_entry_kind.dart';
+import 'selling/sales_order/create_sales_order_screen.dart';
 import 'spg/daily_activity/create_spg_daily_activity_screen.dart';
 import 'spg/daily_report/create_spg_daily_report_screen.dart';
 import 'todo/todo_list.dart';
-import 'visits/attendance_tab.dart';
 
 class AppMainScreen extends StatefulWidget {
   const AppMainScreen({super.key});
@@ -36,9 +48,15 @@ class AppMainScreen extends StatefulWidget {
 
 class _AppMainScreenState extends State<AppMainScreen> {
   static const _profileTabKey = 'profile';
+  static const _attendanceTabKey = 'attendance';
 
   int _currentIndex = 0;
+  String _selectedTabKey = MobileModule.dashboard;
+  List<_MainTabItem> _visibleTabs = const [];
   bool _pendingOpenApprovalTodo = false;
+  bool _createMenuOpen = false;
+  bool _createMenuLoading = false;
+  List<_QuickCreateGroup> _createGroups = const [];
   StreamSubscription<Map<String, dynamic>>? _notificationTapSub;
 
   @override
@@ -62,18 +80,18 @@ class _AppMainScreenState extends State<AppMainScreen> {
     super.dispose();
   }
 
-  int _totalTodoCount(AppState appState) => appState.approvalTodoCount;
+  int _totalTodoCount(TodoState state) => state.approvalTodoCount;
 
-  List<ModuleLaunchEntry> _workspaceEntries(AppState appState) {
+  List<ModuleLaunchEntry> _workspaceEntries(DashboardState state) {
     return ModuleScreenRegistry.launchEntriesFor(
-      appState.mobileAccess.enabledModules,
+      state.mobileAccess.enabledModules,
     );
   }
 
-  List<_MainTabItem> _tabs(AppState appState) {
-    final workspaceEntries = _workspaceEntries(appState);
+  List<_MainTabItem> _tabs(DashboardState state, TodoState todoState) {
+    final workspaceEntries = _workspaceEntries(state);
     final singleWorkspace =
-        workspaceEntries.length == 1 && !appState.canUseApprovals;
+        workspaceEntries.length == 1 && !state.canUseApprovals;
     final tabs = <_MainTabItem>[
       _MainTabItem(
         keyName: MobileModule.dashboard,
@@ -83,42 +101,54 @@ class _AppMainScreenState extends State<AppMainScreen> {
         destination: NavigationDestination(
           icon: const Icon(Icons.home_outlined),
           selectedIcon: const Icon(Icons.home_rounded),
-          label: _moduleLabel(appState, MobileModule.dashboard, 'Beranda'),
+          label: _moduleLabel(state, MobileModule.dashboard, 'Home'),
         ),
         navIcon: Icons.home_outlined,
         selectedNavIcon: Icons.home_rounded,
       ),
     ];
 
-    if (appState.canUseApprovals) {
-      final todoCount = _totalTodoCount(appState);
-      tabs.add(
-        _MainTabItem(
-          keyName: MobileModule.approvals,
-          child: const SalesOrderApprovalScreen(
-            embedded: true,
-            title: 'Approval Dokumen',
-          ),
-          destination: NavigationDestination(
-            icon: _todoIcon(Icons.checklist_outlined, todoCount),
-            selectedIcon: _todoIcon(Icons.checklist_rounded, todoCount),
-            label: _moduleLabel(appState, MobileModule.approvals, 'Todo'),
-          ),
-          navIcon: Icons.checklist_outlined,
-          selectedNavIcon: Icons.checklist_rounded,
-          badgeCount: todoCount,
-        ),
-      );
-    }
-
+    final todoCount = _totalTodoCount(todoState);
     tabs.add(
       _MainTabItem(
+        keyName: MobileModule.approvals,
+        child: const SalesOrderApprovalScreen(
+          embedded: true,
+          title: 'Approval Dokumen',
+        ),
+        destination: NavigationDestination(
+          icon: _todoIcon(Icons.assignment_outlined, todoCount),
+          selectedIcon: _todoIcon(Icons.assignment_rounded, todoCount),
+          label: _moduleLabel(state, MobileModule.approvals, 'Todo'),
+        ),
+        navIcon: Icons.assignment_outlined,
+        selectedNavIcon: Icons.assignment_rounded,
+        badgeCount: todoCount,
+      ),
+    );
+
+    tabs.add(
+      const _MainTabItem(
+        keyName: _attendanceTabKey,
+        child: EmployeeAttendanceTab(),
+        destination: NavigationDestination(
+          icon: Icon(Icons.fingerprint_outlined),
+          selectedIcon: Icon(Icons.fingerprint_rounded),
+          label: 'Absensi',
+        ),
+        navIcon: Icons.fingerprint_outlined,
+        selectedNavIcon: Icons.fingerprint_rounded,
+      ),
+    );
+
+    tabs.add(
+      const _MainTabItem(
         keyName: _profileTabKey,
-        child: const ProfileScreen(showBackButton: false),
-        destination: const NavigationDestination(
+        child: ProfileScreen(showBackButton: false),
+        destination: NavigationDestination(
           icon: Icon(Icons.person_outline_rounded),
           selectedIcon: Icon(Icons.person_rounded),
-          label: 'Profil',
+          label: 'Profile',
         ),
         navIcon: Icons.person_outline_rounded,
         selectedNavIcon: Icons.person_rounded,
@@ -128,8 +158,8 @@ class _AppMainScreenState extends State<AppMainScreen> {
     return tabs;
   }
 
-  String _moduleLabel(AppState appState, String module, String fallback) {
-    final bootMenus = (appState.mobileBoot?.menus ?? const [])
+  String _moduleLabel(DashboardState state, String module, String fallback) {
+    final bootMenus = (state.mobileBoot?.menus ?? const [])
         .map((menu) => (module: menu.module, label: menu.label))
         .toList();
     return MobileRoleRegistry.moduleLabel(
@@ -140,9 +170,56 @@ class _AppMainScreenState extends State<AppMainScreen> {
   }
 
   void _changeTab(int index) {
+    final key = index >= 0 && index < _visibleTabs.length
+        ? _visibleTabs[index].keyName
+        : MobileModule.dashboard;
     setState(() {
       _currentIndex = index;
+      _selectedTabKey = key;
+      _createMenuOpen = false;
     });
+  }
+
+  void _closeCreateMenu() {
+    if (!_createMenuOpen) return;
+    setState(() => _createMenuOpen = false);
+  }
+
+  Future<void> _toggleCreateMenu() async {
+    if (_createMenuOpen) {
+      _closeCreateMenu();
+      return;
+    }
+    setState(() {
+      _createMenuOpen = true;
+      _createMenuLoading = true;
+    });
+    try {
+      final groups = await _loadQuickCreateGroups(context);
+      if (!mounted || !_createMenuOpen) return;
+      if (groups.isEmpty) {
+        setState(() => _createMenuOpen = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Tidak ada aksi create untuk role ini.'),
+          ),
+        );
+        return;
+      }
+      setState(() {
+        _createGroups = groups;
+        _createMenuLoading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _createMenuOpen = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(error.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+    }
   }
 
   void _handleNotificationTap(Map<String, dynamic> payload) {
@@ -154,16 +231,20 @@ class _AppMainScreenState extends State<AppMainScreen> {
 
   void _openApprovalTodoTabIfReady() {
     if (!mounted || !_pendingOpenApprovalTodo) return;
-    final appState = context.read<AppState>();
-    if (!appState.canUseApprovals) return;
-    final tabs = _tabs(appState);
+    final dashboardState = context.read<DashboardState>();
+    final todoState = context.read<TodoState>();
+    if (!dashboardState.canUseApprovals) return;
+    final tabs = _tabs(dashboardState, todoState);
     final todoIndex = tabs.indexWhere(
       (tab) => tab.keyName == MobileModule.approvals,
     );
     if (todoIndex < 0) return;
     _pendingOpenApprovalTodo = false;
     Navigator.of(context).popUntil((route) => route.isFirst);
-    setState(() => _currentIndex = todoIndex);
+    setState(() {
+      _currentIndex = todoIndex;
+      _selectedTabKey = MobileModule.approvals;
+    });
   }
 
   void _redirectToLogin() {
@@ -179,9 +260,11 @@ class _AppMainScreenState extends State<AppMainScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final appState = context.watch<AppState>();
+    final authState = context.watch<AuthState>();
+    final dashboardState = context.watch<DashboardState>();
+    final todoState = context.watch<TodoState>();
 
-    if (!appState.isAuthenticated) {
+    if (!authState.isAuthenticated) {
       _redirectToLogin();
 
       return const Scaffold(
@@ -191,40 +274,37 @@ class _AppMainScreenState extends State<AppMainScreen> {
       );
     }
 
-    final tabs = _tabs(appState);
-    final selectedIndex = _currentIndex.clamp(0, tabs.length - 1);
-    final workspaceEntries = _workspaceEntries(appState);
-    final singleWorkspace =
-        selectedIndex == 0 &&
-        workspaceEntries.length == 1 &&
-        !appState.canUseApprovals;
+    final tabs = _tabs(dashboardState, todoState);
+    _visibleTabs = tabs;
+    final matched = tabs.indexWhere((tab) => tab.keyName == _selectedTabKey);
+    final selectedIndex = matched < 0 ? 0 : matched;
     if (_pendingOpenApprovalTodo &&
         tabs.any((tab) => tab.keyName == MobileModule.approvals)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _openApprovalTodoTabIfReady();
       });
     }
-    if (selectedIndex != _currentIndex) {
+    if (matched < 0 || selectedIndex != _currentIndex) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) setState(() => _currentIndex = selectedIndex);
+        if (!mounted) return;
+        setState(() {
+          _currentIndex = selectedIndex;
+          _selectedTabKey = tabs[selectedIndex].keyName;
+        });
       });
     }
     final selectedTab = tabs[selectedIndex];
-    if (singleWorkspace) {
-      return KeyedSubtree(
-        key: ValueKey(selectedTab.keyName),
-        child: selectedTab.child,
-      );
-    }
-    final showShellAppBar =
-        selectedTab.keyName != _profileTabKey && !singleWorkspace;
-    final showCreateFab =
-        selectedTab.keyName == MobileModule.dashboard && !singleWorkspace;
+    final showShellAppBar = selectedTab.keyName != _profileTabKey;
 
     return PopScope(
-      canPop: selectedIndex == 0,
+      canPop: selectedIndex == 0 && !_createMenuOpen,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && selectedIndex != 0) {
+        if (didPop) return;
+        if (_createMenuOpen) {
+          _closeCreateMenu();
+          return;
+        }
+        if (selectedIndex != 0) {
           _changeTab(0);
         }
       },
@@ -238,15 +318,18 @@ class _AppMainScreenState extends State<AppMainScreen> {
                 surfaceTintColor: Colors.transparent,
                 centerTitle: false,
                 titleSpacing: 18,
-                title: _TmsxHeaderTitle(appState: appState),
+                title: _TmsxHeaderTitle(state: dashboardState),
                 actions: [
-                  if (appState.canUseApprovals)
+                  const ClearAppCacheButton(),
+                  const SizedBox(width: 8),
+                  if (dashboardState.canUseApprovals &&
+                      _totalTodoCount(todoState) > 0)
                     _TopBarActionButton(
-                      tooltip: _totalTodoCount(appState) > 0
-                          ? '${_totalTodoCount(appState)} approval menunggu'
+                      tooltip: _totalTodoCount(todoState) > 0
+                          ? '${_totalTodoCount(todoState)} approval menunggu'
                           : 'Tidak ada approval menunggu',
                       icon: Icons.assignment_turned_in_outlined,
-                      count: _totalTodoCount(appState),
+                      count: _totalTodoCount(todoState),
                       onTap: () {
                         final todoIndex = tabs.indexWhere(
                           (tab) => tab.keyName == MobileModule.approvals,
@@ -270,21 +353,41 @@ class _AppMainScreenState extends State<AppMainScreen> {
                   ),
                 ),
               ),
+            if (_createMenuOpen) ...[
+              Positioned.fill(
+                child: GestureDetector(
+                  onTap: _closeCreateMenu,
+                  child: ColoredBox(
+                    color: Colors.black.withValues(alpha: 0.28),
+                  ),
+                ),
+              ),
+              Positioned(
+                left: 20,
+                right: 20,
+                bottom: 8,
+                child: _QuickCreateMenuCard(
+                  loading: _createMenuLoading,
+                  groups: _createGroups,
+                  onActionTap: (action) async {
+                    _closeCreateMenu();
+                    await Future<void>.delayed(
+                      const Duration(milliseconds: 80),
+                    );
+                    if (!context.mounted) return;
+                    await action.onTap();
+                  },
+                ),
+              ),
+            ],
           ],
         ),
-        floatingActionButton: showCreateFab
-            ? Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: _CreateButton(
-                  onTap: () => _showQuickCreateSheet(context, appState),
-                ),
-              )
-            : null,
-        floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
         bottomNavigationBar: _TmsxBottomNav(
           tabs: tabs,
           selectedIndex: selectedIndex,
+          createOpen: _createMenuOpen,
           onSelected: _changeTab,
+          onCreateTap: _toggleCreateMenu,
         ),
       ),
     );
@@ -300,40 +403,55 @@ class _AppMainScreenState extends State<AppMainScreen> {
     );
   }
 
-  Future<void> _showQuickCreateSheet(
+  Future<List<_QuickCreateGroup>> _loadQuickCreateGroups(
     BuildContext context,
-    AppState appState,
   ) async {
-    final canCreateSalesOrder = await appState.canCreateDoctype('Sales Order');
-    final canCreateDeliveryNote = await appState.canCreateDoctype(
+    final authState = context.read<AuthState>();
+    final canCreateSalesOrder = await authState.canCreateDoctype('Sales Order');
+    final canCreateDeliveryNote = await authState.canCreateDoctype(
       'Delivery Note',
     );
-    final canCreateSalesInvoice = await appState.canCreateDoctype(
+    final canCreateSalesInvoice = await authState.canCreateDoctype(
       'Sales Invoice',
     );
-    final canCreateSalesVisit = await appState.canCreateDoctype('Sales Visit');
-    final canCreateSpgVisit = await appState.canCreateDoctype('SPG Visit');
-    final canCreateSpgDailyActivity = await appState.canCreateDoctype(
+    final canCreateSpgDailyActivity = await authState.canCreateDoctype(
       'SPG Daily Activity',
     );
-    final canCreateSpgDailyReport = await appState.canCreateDoctype(
+    final canCreateSpgDailyReport = await authState.canCreateDoctype(
       'SPG Daily Report',
     );
-    final canCreatePurchaseOrder = await appState.canCreateDoctype(
+    final canCreatePurchaseOrder = await authState.canCreateDoctype(
       'Purchase Order',
     );
-    final canCreatePurchaseReceipt = await appState.canCreateDoctype(
+    final canCreatePurchaseReceipt = await authState.canCreateDoctype(
       'Purchase Receipt',
     );
-    final canCreatePurchaseInvoice = await appState.canCreateDoctype(
+    final canCreatePurchaseInvoice = await authState.canCreateDoctype(
       'Purchase Invoice',
     );
-    final canCreateMaterialRequest = await appState.canCreateDoctype(
+    final canCreateMaterialRequest = await authState.canCreateDoctype(
       'Material Request',
     );
-    final canCreateStockEntry = await appState.canCreateDoctype('Stock Entry');
+    final canCreateStockEntry = await authState.canCreateDoctype('Stock Entry');
+    var stockEntryKinds = const <StockEntryKind>[];
+    if (canCreateStockEntry) {
+      if (!context.mounted) return const [];
+      try {
+        final types = await context
+            .read<WarehouseStockState>()
+            .fetchStockEntryTypes();
+        stockEntryKinds = types
+            .map(StockEntryKind.fromType)
+            .toList(growable: false);
+      } catch (_) {
+        stockEntryKinds = const [];
+      }
+      if (stockEntryKinds.isEmpty) {
+        stockEntryKinds = StockEntryKind.standard;
+      }
+    }
 
-    if (!context.mounted) return;
+    if (!context.mounted) return const [];
 
     final salesActions = <_QuickCreateAction>[
       if (canCreateSalesOrder)
@@ -341,20 +459,9 @@ class _AppMainScreenState extends State<AppMainScreen> {
           title: 'Sales Order',
           subtitle: 'Order customer baru',
           icon: Icons.point_of_sale_rounded,
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const CreateSalesOrderScreen()),
-          ),
+          onTap: () => _openSalesOrderCreate(context),
         ),
-      if (canCreateSalesVisit)
-        _QuickCreateAction(
-          title: 'Check-in Sales',
-          subtitle: 'Absensi customer sales',
-          icon: Icons.add_location_alt_rounded,
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const AttendanceCheckInScreen()),
-          ),
-        ),
-      if (canCreateDeliveryNote)
+      if (canCreateDeliveryNote)  
         _QuickCreateAction(
           title: 'Delivery Note',
           subtitle: 'Dari Sales Order submitted',
@@ -371,23 +478,11 @@ class _AppMainScreenState extends State<AppMainScreen> {
     ];
 
     final canUseSpgCreateFallback =
-        appState.canUseSpg &&
-        !canCreateSpgVisit &&
+        authState.canUseSpg &&
         !canCreateSpgDailyActivity &&
         !canCreateSpgDailyReport;
 
     final spgActions = <_QuickCreateAction>[
-      if (canCreateSpgVisit || canUseSpgCreateFallback)
-        _QuickCreateAction(
-          title: 'Check-in SPG',
-          subtitle: 'Absensi customer sesuai schedule',
-          icon: Icons.add_location_alt_rounded,
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (_) => const AttendanceCheckInScreen(spgMode: true),
-            ),
-          ),
-        ),
       if (canCreateSpgDailyActivity || canUseSpgCreateFallback)
         _QuickCreateAction(
           title: 'Report Foto',
@@ -418,79 +513,61 @@ class _AppMainScreenState extends State<AppMainScreen> {
           title: 'Purchase Order',
           subtitle: 'PO supplier',
           icon: Icons.add_shopping_cart_rounded,
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (_) => const CreatePurchaseOrderScreen(),
-            ),
-          ),
+          onTap: () => _openPurchaseCreate(context, 'po'),
         ),
       if (canCreatePurchaseReceipt)
         _QuickCreateAction(
           title: 'Purchase Receipt',
           subtitle: 'Terima barang',
           icon: Icons.move_to_inbox_rounded,
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (_) => const CreatePurchaseReceiptScreen(),
-            ),
-          ),
+          onTap: () => _openPurchaseCreate(context, 'pr'),
         ),
       if (canCreatePurchaseInvoice)
         _QuickCreateAction(
           title: 'Purchase Invoice',
           subtitle: 'Invoice supplier',
           icon: Icons.receipt_long_rounded,
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (_) => const CreatePurchaseInvoiceScreen(),
-            ),
-          ),
+          onTap: () => _openPurchaseCreate(context, 'pi'),
         ),
       if (canCreateMaterialRequest)
         _QuickCreateAction(
           title: 'Material Request',
           subtitle: 'Kebutuhan barang',
           icon: Icons.assignment_add,
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (_) => const CreateMaterialRequestScreen(),
-            ),
-          ),
+          onTap: () => _openPurchaseCreate(context, 'mr'),
         ),
     ];
 
     final stockActions = <_QuickCreateAction>[
-      if (canCreateStockEntry)
+      for (final kind in stockEntryKinds)
         _QuickCreateAction(
-          title: 'Stock Entry',
-          subtitle: 'Transfer, receipt, issue',
-          icon: Icons.inventory_2_outlined,
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const CreateStockEntryScreen()),
-          ),
+          title: kind.title,
+          subtitle: kind.subtitle,
+          icon: kind.icon,
+          onTap: () => _openStockEntryCreate(context, kind),
         ),
     ];
 
     final groups = <_QuickCreateGroup>[
-      if (appState.canUseSales && salesActions.isNotEmpty)
+      if (authState.canUseSales && salesActions.isNotEmpty)
         _QuickCreateGroup(
           title: 'Sales',
           icon: Icons.point_of_sale_rounded,
           actions: salesActions,
         ),
-      if (appState.canUseSpg && spgActions.isNotEmpty)
+      if (authState.canUseSpg && spgActions.isNotEmpty)
         _QuickCreateGroup(
           title: 'SPG',
           icon: Icons.storefront_rounded,
           actions: spgActions,
         ),
-      if (appState.canUsePurchase && purchaseActions.isNotEmpty)
+      if (authState.canUsePurchase && purchaseActions.isNotEmpty)
         _QuickCreateGroup(
           title: 'Purchase',
           icon: Icons.shopping_bag_rounded,
           actions: purchaseActions,
         ),
-      if (appState.canUseStock && stockActions.isNotEmpty)
+      if (authState.canUseStock && stockActions.isNotEmpty)
         _QuickCreateGroup(
           title: 'Stock',
           icon: Icons.inventory_2_rounded,
@@ -502,96 +579,67 @@ class _AppMainScreenState extends State<AppMainScreen> {
       (total, group) => total + group.actions.length,
     );
 
-    if (actionsCount == 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Tidak ada aksi create untuk role ini.')),
-      );
-      return;
-    }
+    if (actionsCount == 0) return const [];
+    return groups;
+  }
 
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (sheetContext) {
-        return SafeArea(
-          top: false,
-          child: Container(
-            margin: const EdgeInsets.fromLTRB(18, 0, 18, 18),
-            padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
-            decoration: BoxDecoration(
-              color: AppColors.white,
-              borderRadius: BorderRadius.circular(26),
-              boxShadow: [
-                BoxShadow(
-                  color: AppColors.primaryDark.withValues(alpha: 0.18),
-                  blurRadius: 28,
-                  offset: const Offset(0, 14),
-                ),
-              ],
-            ),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight: MediaQuery.sizeOf(context).height * 0.78,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 42,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: AppColors.border,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      const Expanded(
-                        child: Text(
-                          'Create Document',
-                          style: TextStyle(
-                            color: AppColors.navy,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w900,
-                          ),
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: 'Tutup',
-                        onPressed: () => Navigator.pop(sheetContext),
-                        icon: const Icon(Icons.close_rounded),
-                      ),
-                    ],
-                  ),
-                  Flexible(
-                    child: ListView(
-                      shrinkWrap: true,
-                      padding: EdgeInsets.zero,
-                      children: [
-                        for (final group in groups)
-                          _QuickCreateSection(
-                            group: group,
-                            onActionTap: (action) async {
-                              Navigator.pop(sheetContext);
-                              await Future<void>.delayed(
-                                const Duration(milliseconds: 120),
-                              );
-                              if (!context.mounted) return;
-                              await action.onTap();
-                            },
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
-      },
+  Future<void> _openSalesOrderCreate(BuildContext context) async {
+    final created = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => const CreateSalesOrderScreen()),
     );
+    if (created != true || !context.mounted) return;
+    await Future.wait([
+      context.read<SalesOrderState>().refreshSalesOrders(),
+      context.read<SellingSummaryState>().refreshSellingSummaries(
+        documentType: 'Sales Order',
+      ),
+    ]);
+  }
+
+  Future<void> _openPurchaseCreate(BuildContext context, String key) async {
+    final route = switch (key) {
+      'pr' => MaterialPageRoute<bool>(
+        builder: (_) => const CreatePurchaseReceiptScreen(),
+      ),
+      'pi' => MaterialPageRoute<bool>(
+        builder: (_) => const CreatePurchaseInvoiceScreen(),
+      ),
+      'mr' => MaterialPageRoute<bool>(
+        builder: (_) => const CreateMaterialRequestScreen(),
+      ),
+      _ => MaterialPageRoute<bool>(
+        builder: (_) => const CreatePurchaseOrderScreen(),
+      ),
+    };
+
+    final created = await Navigator.of(context).push<bool>(route);
+    if (created != true || !context.mounted) return;
+
+    switch (key) {
+      case 'pr':
+        await context.read<PurchaseReceiptState>().refreshPurchaseReceipts();
+        break;
+      case 'pi':
+        await context.read<PurchaseInvoiceState>().refreshPurchaseInvoices();
+        break;
+      case 'mr':
+        await context.read<MaterialRequestState>().refreshMaterialRequests();
+        break;
+      default:
+        await context.read<PurchaseOrderState>().refreshPurchaseOrders();
+        break;
+    }
+  }
+
+  Future<void> _openStockEntryCreate(
+    BuildContext context,
+    StockEntryKind kind,
+  ) async {
+    final created = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => CreateStockEntryScreen(kind: kind)),
+    );
+    if (created != true || !context.mounted) return;
+    await context.read<WarehouseStockState>().refreshInventory();
   }
 
   Future<void> _createDeliveryNoteFromSalesOrder(BuildContext context) async {
@@ -607,10 +655,11 @@ class _AppMainScreenState extends State<AppMainScreen> {
 
     await _runSalesOrderCreateAction(
       context,
-      action: () => context.read<AppState>().createDeliveryNoteFromSalesOrder(
-        selection.order.id,
-        namingSeries: selection.namingSeries,
-      ),
+      action: () =>
+          context.read<SalesOrderState>().createDeliveryNoteFromSalesOrder(
+            selection.order.id,
+            namingSeries: selection.namingSeries,
+          ),
       successMessage:
           'Delivery Note berhasil dibuat dari ${selection.order.id}',
       failurePrefix: 'Gagal membuat Delivery Note',
@@ -630,10 +679,11 @@ class _AppMainScreenState extends State<AppMainScreen> {
 
     await _runSalesOrderCreateAction(
       context,
-      action: () => context.read<AppState>().createSalesInvoiceFromSalesOrder(
-        selection.order.id,
-        namingSeries: selection.namingSeries,
-      ),
+      action: () =>
+          context.read<SalesOrderState>().createSalesInvoiceFromSalesOrder(
+            selection.order.id,
+            namingSeries: selection.namingSeries,
+          ),
       successMessage:
           'Sales Invoice berhasil dibuat dari ${selection.order.id}',
       failurePrefix: 'Gagal membuat Sales Invoice',
@@ -647,13 +697,13 @@ class _AppMainScreenState extends State<AppMainScreen> {
     required String emptyMessage,
     required bool Function(SalesOrder order) canUse,
   }) async {
-    final appState = context.read<AppState>();
-    if (appState.dashboardSalesOrders.isEmpty) {
-      await appState.refreshSalesOrders();
+    final salesOrderState = context.read<SalesOrderState>();
+    if (salesOrderState.salesOrders.isEmpty) {
+      await salesOrderState.refreshSalesOrders();
       if (!context.mounted) return null;
     }
 
-    final candidates = appState.dashboardSalesOrders.where(canUse).toList()
+    final candidates = salesOrderState.salesOrders.where(canUse).toList()
       ..sort((a, b) => b.date.compareTo(a.date));
 
     if (candidates.isEmpty) {
@@ -665,14 +715,13 @@ class _AppMainScreenState extends State<AppMainScreen> {
 
     List<String> namingSeries;
     try {
-      namingSeries = await appState.fetchNamingSeries(doctype);
+      namingSeries = await salesOrderState.fetchNamingSeries(doctype);
     } catch (error) {
       if (!context.mounted) return null;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Gagal memuat naming series $doctype: $error'),
-          backgroundColor: Colors.redAccent,
-        ),
+      await showErpError(
+        context,
+        error: error,
+        action: 'memuat naming series $doctype',
       );
       return null;
     }
@@ -849,12 +898,7 @@ class _AppMainScreenState extends State<AppMainScreen> {
       );
     } catch (err) {
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('$failurePrefix: $err'),
-          backgroundColor: Colors.redAccent,
-        ),
-      );
+      await showErpError(context, error: err, action: failurePrefix);
     }
   }
 }
@@ -1069,14 +1113,14 @@ class _MainTabItem {
 }
 
 class _TmsxHeaderTitle extends StatelessWidget {
-  final AppState appState;
+  final DashboardState state;
 
-  const _TmsxHeaderTitle({required this.appState});
+  const _TmsxHeaderTitle({required this.state});
 
   @override
   Widget build(BuildContext context) {
-    final tenant = appState.selectedSiteName.trim();
-    final user = appState.currentUser ?? 'Operator';
+    final tenant = state.selectedSiteName.trim();
+    final user = state.currentUser ?? 'Operator';
     final subtitle = tenant.isNotEmpty ? tenant : user;
 
     return Row(
@@ -1105,7 +1149,7 @@ class _TmsxHeaderTitle extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                appState.appDisplayName,
+                state.appDisplayName,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
@@ -1205,116 +1249,224 @@ class _TopBarActionButton extends StatelessWidget {
   }
 }
 
-class _TmsxBottomNav extends StatelessWidget {
-  final List<_MainTabItem> tabs;
-  final int selectedIndex;
-  final ValueChanged<int> onSelected;
+class _QuickCreateMenuCard extends StatelessWidget {
+  final bool loading;
+  final List<_QuickCreateGroup> groups;
+  final ValueChanged<_QuickCreateAction> onActionTap;
 
-  const _TmsxBottomNav({
-    required this.tabs,
-    required this.selectedIndex,
-    required this.onSelected,
+  const _QuickCreateMenuCard({
+    required this.loading,
+    required this.groups,
+    required this.onActionTap,
   });
-
-  @override
-  Widget build(BuildContext context) {
-    final bottomPadding = MediaQuery.viewPaddingOf(context).bottom;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            AppColors.background.withValues(alpha: 0),
-            AppColors.background,
-          ],
-        ),
-      ),
-      child: SafeArea(
-        top: false,
-        minimum: EdgeInsets.fromLTRB(18, 4, 18, bottomPadding > 0 ? 8 : 14),
-        child: Align(
-          alignment: Alignment.bottomCenter,
-          heightFactor: 1,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 520),
-            child: SizedBox(
-              width: double.infinity,
-              child: Container(
-                height: 62,
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-                decoration: BoxDecoration(
-                  color: AppColors.white.withValues(alpha: 0.96),
-                  borderRadius: BorderRadius.circular(24),
-                  border: Border.all(color: AppColors.white),
-                  boxShadow: [
-                    BoxShadow(
-                      color: AppColors.primaryDark.withValues(alpha: 0.11),
-                      blurRadius: 24,
-                      offset: const Offset(0, 10),
-                    ),
-                  ],
-                ),
-                child: Row(
-                  children: [
-                    for (var index = 0; index < tabs.length; index++)
-                      Expanded(
-                        child: _TmsxBottomNavItem(
-                          tab: tabs[index],
-                          selected: index == selectedIndex,
-                          compact: tabs.length >= 4,
-                          onTap: () => onSelected(index),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _CreateButton extends StatelessWidget {
-  final VoidCallback onTap;
-
-  const _CreateButton({required this.onTap});
 
   @override
   Widget build(BuildContext context) {
     return Material(
       color: AppColors.white,
+      elevation: 18,
+      shadowColor: AppColors.primaryDark.withValues(alpha: 0.22),
+      borderRadius: BorderRadius.circular(22),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.52,
+        ),
+        child: loading
+            ? const Padding(
+                padding: EdgeInsets.symmetric(vertical: 28),
+                child: Center(
+                  child: SizedBox(
+                    width: 26,
+                    height: 26,
+                    child: CircularProgressIndicator(strokeWidth: 2.4),
+                  ),
+                ),
+              )
+            : ListView(
+                shrinkWrap: true,
+                padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+                children: [
+                  for (final group in groups)
+                    _QuickCreateSection(
+                      group: group,
+                      onActionTap: onActionTap,
+                    ),
+                ],
+              ),
+      ),
+    );
+  }
+}
+
+class _TmsxBottomNav extends StatelessWidget {
+  final List<_MainTabItem> tabs;
+  final int selectedIndex;
+  final bool createOpen;
+  final ValueChanged<int> onSelected;
+  final VoidCallback onCreateTap;
+
+  const _TmsxBottomNav({
+    required this.tabs,
+    required this.selectedIndex,
+    required this.createOpen,
+    required this.onSelected,
+    required this.onCreateTap,
+  });
+
+  static const _fabSize = 58.0;
+  static const _barHeight = 64.0;
+  static const _notchMargin = 7.0;
+  static const _topRadius = 26.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
+    final split = (tabs.length / 2).ceil().clamp(1, tabs.length);
+    final fabLift = _fabSize / 2;
+    return SizedBox(
+      height: _barHeight + fabLift + bottomInset,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: PhysicalShape(
+              color: AppColors.white,
+              elevation: 16,
+              shadowColor: Colors.black.withValues(alpha: 0.22),
+              clipper: _DockFabNotchClipper(
+                fabRadius: _fabSize / 2,
+                notchMargin: _notchMargin,
+                topRadius: _topRadius,
+              ),
+              child: SizedBox(
+                height: _barHeight + bottomInset,
+                child: Padding(
+                  padding: EdgeInsets.only(bottom: bottomInset),
+                  child: Row(
+                    children: [
+                      for (var index = 0; index < split; index++)
+                        Expanded(
+                          child: _TmsxBottomNavItem(
+                            tab: tabs[index],
+                            selected: index == selectedIndex,
+                            onTap: () => onSelected(index),
+                          ),
+                        ),
+                      const SizedBox(width: _fabSize + _notchMargin * 2 + 8),
+                      for (var index = split; index < tabs.length; index++)
+                        Expanded(
+                          child: _TmsxBottomNavItem(
+                            tab: tabs[index],
+                            selected: index == selectedIndex,
+                            onTap: () => onSelected(index),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: Center(
+              child: _CreateButton(
+                open: createOpen,
+                size: _fabSize,
+                onTap: onCreateTap,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DockFabNotchClipper extends CustomClipper<Path> {
+  final double fabRadius;
+  final double notchMargin;
+  final double topRadius;
+
+  const _DockFabNotchClipper({
+    required this.fabRadius,
+    required this.notchMargin,
+    required this.topRadius,
+  });
+
+  @override
+  Path getClip(Size size) {
+    final host = Rect.fromLTWH(0, 0, size.width, size.height);
+    final guest = Rect.fromCircle(
+      center: Offset(size.width / 2, 0),
+      radius: fabRadius,
+    );
+    final notched = const CircularNotchedRectangle().getOuterPath(
+      host,
+      guest.inflate(notchMargin),
+    );
+    final rounded = Path()
+      ..addRRect(
+        RRect.fromRectAndCorners(
+          host,
+          topLeft: Radius.circular(topRadius),
+          topRight: Radius.circular(topRadius),
+        ),
+      );
+    return Path.combine(PathOperation.intersect, notched, rounded);
+  }
+
+  @override
+  bool shouldReclip(covariant _DockFabNotchClipper oldClipper) {
+    return fabRadius != oldClipper.fabRadius ||
+        notchMargin != oldClipper.notchMargin ||
+        topRadius != oldClipper.topRadius;
+  }
+}
+
+class _CreateButton extends StatelessWidget {
+  final bool open;
+  final double size;
+  final VoidCallback onTap;
+
+  const _CreateButton({
+    required this.open,
+    required this.onTap,
+    this.size = 62,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final color = open ? AppColors.danger : AppColors.primary;
+    return Material(
+      color: Colors.transparent,
       shape: const CircleBorder(),
-      elevation: 0,
       child: InkWell(
         customBorder: const CircleBorder(),
         onTap: onTap,
         child: Container(
-          width: 50,
-          height: 50,
-          padding: const EdgeInsets.all(5),
+          width: size,
+          height: size,
           decoration: BoxDecoration(
+            color: color,
             shape: BoxShape.circle,
             boxShadow: [
               BoxShadow(
-                color: AppColors.primary.withValues(alpha: 0.16),
-                blurRadius: 11,
-                offset: const Offset(0, 5),
+                color: color.withValues(alpha: 0.32),
+                blurRadius: 12,
+                offset: const Offset(0, 4),
               ),
             ],
           ),
-          child: Container(
-            decoration: const BoxDecoration(
-              color: AppColors.primary,
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(
-              Icons.add_rounded,
-              color: AppColors.white,
-              size: 26,
-            ),
+          child: Icon(
+            open ? Icons.close_rounded : Icons.add_rounded,
+            color: AppColors.white,
+            size: 30,
           ),
         ),
       ),
@@ -1325,79 +1477,46 @@ class _CreateButton extends StatelessWidget {
 class _TmsxBottomNavItem extends StatelessWidget {
   final _MainTabItem tab;
   final bool selected;
-  final bool compact;
   final VoidCallback onTap;
 
   const _TmsxBottomNavItem({
     required this.tab,
     required this.selected,
-    required this.compact,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
     final label = tab.destination.label;
-    final color = selected ? AppColors.primary : AppColors.slate;
+    final color = selected ? AppColors.primary : const Color(0xFF94A3B8);
     final icon = selected ? tab.selectedNavIcon : tab.navIcon;
     return Tooltip(
       message: label,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(18),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          curve: Curves.easeOutCubic,
-          height: double.infinity,
-          margin: EdgeInsets.symmetric(horizontal: compact ? 1 : 2),
-          padding: EdgeInsets.symmetric(horizontal: compact ? 3 : 7),
-          decoration: const BoxDecoration(color: Colors.transparent),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
-                width: selected ? 34 : 30,
-                height: 28,
-                decoration: BoxDecoration(
-                  color: selected ? AppColors.softGreen : Colors.transparent,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                alignment: Alignment.center,
-                child: _BottomNavIcon(
-                  icon: icon,
-                  color: color,
-                  count: tab.badgeCount,
-                  size: selected ? 20 : 21,
-                ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            _BottomNavIcon(
+              icon: icon,
+              color: color,
+              count: tab.badgeCount,
+              size: 24,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: color,
+                fontSize: 11,
+                height: 1.1,
+                fontWeight: selected ? FontWeight.w800 : FontWeight.w500,
               ),
-              const SizedBox(height: 2),
-              Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: color,
-                    fontSize: compact ? 9.5 : 10.5,
-                    fontWeight: selected ? FontWeight.w900 : FontWeight.w700,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 2),
-              AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
-                width: selected ? 18 : 4,
-                height: 3,
-                decoration: BoxDecoration(
-                  color: selected ? AppColors.primary : Colors.transparent,
-                  borderRadius: BorderRadius.circular(99),
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

@@ -1,10 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import '../../state/app_state.dart';
+import '../../state/warehouse/warehouse_stock_state.dart';
 import '../../theme/app_colors.dart';
+import '../../widgets/erp/erp_item_autocomplete_field.dart';
 import '../../models/inventory_item.dart';
 import '../../models/stock_area_option.dart';
-import '../stock/item_stock_detail_screen.dart';
+import '../warehouse/transaction/stock/item_stock_detail_screen.dart';
 
 enum _StockStatusFilter { all, urgent, lowStock, inStock }
 
@@ -17,7 +20,8 @@ class StockTab extends StatefulWidget {
   State<StockTab> createState() => _StockTabState();
 }
 
-class _StockTabState extends State<StockTab> {
+class _StockTabState extends State<StockTab>
+    with AutomaticKeepAliveClientMixin {
   String? _selectedCompany;
   String? _selectedWarehouse;
   final TextEditingController _stockSearchController = TextEditingController();
@@ -25,6 +29,10 @@ class _StockTabState extends State<StockTab> {
   _StockSortOption _stockSortOption = _StockSortOption.urgentFirst;
   String? _selectedItemGroup;
   bool _selectionInitialized = false;
+  Timer? _searchDebounce;
+
+  @override
+  bool get wantKeepAlive => true;
 
   @override
   void initState() {
@@ -34,62 +42,144 @@ class _StockTabState extends State<StockTab> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _stockSearchController.dispose();
     super.dispose();
   }
 
   Future<void> _bootstrap() async {
-    final appState = context.read<AppState>();
+    final appState = context.read<WarehouseStockState>();
     if (appState.warehouses.isEmpty) {
       await appState.refreshWarehouses();
     }
-    await appState.refreshItemGroups();
+    if (appState.itemGroups.isEmpty) {
+      await appState.refreshItemGroups();
+    }
     if (!mounted) return;
 
-    _applyDefaultSelection(appState);
-
-    if (appState.inventory.isEmpty && _selectedCompany != null) {
-      await appState.refreshInventoryForCompany(_selectedCompany!);
-    }
-
-    if (appState.stockEntries.isEmpty) {
-      await appState.refreshStockEntries();
-    }
+    _hydrateSelection(appState);
+    if (appState.inventory.isNotEmpty) return;
+    await _refreshInventoryQuery();
   }
 
-  void _applyDefaultSelection(AppState appState) {
+  void _hydrateSelection(WarehouseStockState appState) {
     final companies = appState.stockCompanies;
     if (companies.isEmpty) return;
 
+    final savedCompany = appState.inventoryCompanyFilter;
     final company =
-        _selectedCompany ??
-        appState.preferredCompany(companies.map((entry) => entry.key)) ??
-        companies.first.key;
+        (savedCompany != null &&
+            companies.any((entry) => entry.key == savedCompany))
+        ? savedCompany
+        : appState.preferredCompany(companies.map((entry) => entry.key)) ??
+              companies.first.key;
+
     setState(() {
       _selectedCompany = company;
+      _selectedWarehouse = appState.inventoryWarehouseFilter;
+      _selectedItemGroup = appState.inventoryItemGroupFilter;
+      _stockStatusFilter = _statusFromQuery(appState.inventoryStatusFilter);
+      _stockSortOption = _sortFromQuery(appState.inventorySort);
       _selectionInitialized = true;
     });
+    if (appState.inventorySearch.isNotEmpty &&
+        _stockSearchController.text != appState.inventorySearch) {
+      _stockSearchController.text = appState.inventorySearch;
+    }
+  }
+
+  void _applyDefaultSelection(WarehouseStockState appState) {
+    _hydrateSelection(appState);
   }
 
   Future<void> _onPullRefresh() async {
-    final appState = context.read<AppState>();
+    final appState = context.read<WarehouseStockState>();
     await appState.refreshWarehouses();
     await appState.refreshItemGroups();
     if (!mounted) return;
-    _applyDefaultSelection(appState);
-    if (_selectedCompany != null) {
-      await appState.refreshInventoryForCompany(_selectedCompany!);
+    _hydrateSelection(appState);
+    await _refreshInventoryQuery(forceRefresh: true);
+  }
+
+  Future<void> _refreshInventoryQuery({bool forceRefresh = false}) {
+    return context.read<WarehouseStockState>().setInventoryQuery(
+      company: _selectedCompany,
+      warehouse: _selectedWarehouse,
+      itemGroup: _selectedItemGroup,
+      search: _stockSearchController.text,
+      status: _statusQuery(_stockStatusFilter),
+      sort: _sortQuery(_stockSortOption),
+      forceRefresh: forceRefresh,
+    );
+  }
+
+  void _scheduleInventorySearch(String value) {
+    setState(() {});
+    _searchDebounce?.cancel();
+    final query = value.trim();
+    if (query.isEmpty) {
+      unawaited(_refreshInventoryQuery());
+      return;
     }
+    _searchDebounce = Timer(const Duration(milliseconds: 900), () {
+      if (!mounted) return;
+      unawaited(_refreshInventoryQuery());
+    });
+  }
+
+  void _submitInventorySearch(String value) {
+    _searchDebounce?.cancel();
+    setState(() {});
+    unawaited(_refreshInventoryQuery());
+  }
+
+  String _statusQuery(_StockStatusFilter filter) {
+    return switch (filter) {
+      _StockStatusFilter.all => 'all',
+      _StockStatusFilter.urgent => 'urgent',
+      _StockStatusFilter.lowStock => 'low_stock',
+      _StockStatusFilter.inStock => 'in_stock',
+    };
+  }
+
+  String _sortQuery(_StockSortOption option) {
+    return switch (option) {
+      _StockSortOption.urgentFirst => 'urgent_first',
+      _StockSortOption.quantityLow => 'quantity_low',
+      _StockSortOption.quantityHigh => 'quantity_high',
+      _StockSortOption.name => 'name',
+    };
+  }
+
+  _StockStatusFilter _statusFromQuery(String value) {
+    return switch (value) {
+      'urgent' => _StockStatusFilter.urgent,
+      'low_stock' => _StockStatusFilter.lowStock,
+      'in_stock' => _StockStatusFilter.inStock,
+      _ => _StockStatusFilter.all,
+    };
+  }
+
+  _StockSortOption _sortFromQuery(String value) {
+    return switch (value) {
+      'quantity_low' => _StockSortOption.quantityLow,
+      'quantity_high' => _StockSortOption.quantityHigh,
+      'name' => _StockSortOption.name,
+      _ => _StockSortOption.urgentFirst,
+    };
   }
 
   @override
   Widget build(BuildContext context) {
-    final appState = Provider.of<AppState>(context);
+    super.build(context);
+    final appState = Provider.of<WarehouseStockState>(context);
     final companies = appState.stockCompanies;
 
     if (!_selectionInitialized && companies.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _applyDefaultSelection(appState);
+        if (!mounted) return;
+        _applyDefaultSelection(appState);
+        unawaited(_refreshInventoryQuery());
       });
     }
 
@@ -105,22 +195,11 @@ class _StockTabState extends State<StockTab> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         setState(() => _selectedWarehouse = null);
+        unawaited(_refreshInventoryQuery());
       });
     }
 
-    final selectedWarehouse = _selectedWarehouse;
-    final selectedAreas = selectedWarehouse == null
-        ? areas
-        : areas.where((area) => area.areaId == selectedWarehouse).toList();
-    final selectedAreaIds = selectedAreas.map((area) => area.areaId).toSet();
-
-    final areaInventory = selectedAreaIds.isEmpty
-        ? <InventoryItem>[]
-        : appState.inventory
-              .where((item) => selectedAreaIds.contains(item.warehouseId))
-              .toList();
-
-    final filteredInventory = _filterAndSortInventory(areaInventory);
+    final inventory = appState.inventory;
 
     const double extraBottomSpace = 140;
 
@@ -131,82 +210,110 @@ class _StockTabState extends State<StockTab> {
         child: RefreshIndicator(
           color: AppColors.primary,
           onRefresh: _onPullRefresh,
-          child: ListView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, extraBottomSpace),
-            children: [
-              _buildStockFilterBar(
-                companies,
-                currentItems: areaInventory,
-                itemGroupOptions: appState.itemGroups,
-              ),
+          child: NotificationListener<ScrollNotification>(
+            onNotification: (notification) {
+              if (notification.metrics.extentAfter > 320) return false;
+              context.read<WarehouseStockState>().loadMoreInventory();
+              return false;
+            },
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, extraBottomSpace),
+              children: [
+                _buildStockFilterBar(
+                  companies,
+                  currentItems: inventory,
+                  itemGroupOptions: appState.itemGroups,
+                ),
 
-              if (areas.isEmpty && !appState.isInventoryLoading) ...[
+                if (areas.isEmpty && !appState.isInventoryLoading) ...[
+                  const SizedBox(height: 8),
+                  const Text(
+                    'No warehouses loaded from ERP. Pull down to refresh.',
+                    style: TextStyle(fontSize: 12, color: AppColors.slate),
+                  ),
+                ],
+
+                const SizedBox(height: 14),
+
+                if (appState.isInventoryLoading) ...[
+                  const LinearProgressIndicator(),
+                  const SizedBox(height: 12),
+                ],
+                if (appState.inventoryError != null) ...[
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.red.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: Colors.red.withValues(alpha: 0.15),
+                      ),
+                    ),
+                    child: Text(
+                      'Unable to load stock data: ${appState.inventoryError}',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: Colors.red,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+
                 const SizedBox(height: 8),
-                const Text(
-                  'No warehouses loaded from ERP. Pull down to refresh.',
-                  style: TextStyle(fontSize: 12, color: AppColors.slate),
+                _buildSectionHeader(
+                  'Stock Inventory',
+                  _inventoryCountLabel(
+                    inventory.length,
+                    appState.hasMoreInventory,
+                  ),
                 ),
-              ],
+                const SizedBox(height: 8),
+                _buildInventoryControls(
+                  resultCount: inventory.length,
+                  hasMore: appState.hasMoreInventory,
+                ),
+                const SizedBox(height: 10),
 
-              const SizedBox(height: 14),
-
-              if (appState.isInventoryLoading) ...[
-                const LinearProgressIndicator(),
-                const SizedBox(height: 12),
-              ],
-              if (appState.inventoryError != null) ...[
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: Colors.red.withValues(alpha: 0.08),
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(
-                      color: Colors.red.withValues(alpha: 0.15),
+                if (inventory.isEmpty && !appState.isInventoryLoading)
+                  _StockEmptyState(hasActiveFilters: _hasActiveStockFilters)
+                else
+                  ...inventory.map(
+                    (item) => _buildInventoryCard(
+                      item,
+                      companyLabel: _companyTitle(companies, selectedCompany),
+                      areaLabel: _selectedAreaTitle(),
                     ),
                   ),
-                  child: Text(
-                    'Unable to load stock data: ${appState.inventoryError}',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: Colors.red,
-                      fontWeight: FontWeight.w700,
+                if (appState.hasMoreInventory ||
+                    appState.isMoreInventoryLoading) ...[
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: appState.isMoreInventoryLoading
+                        ? null
+                        : () => context
+                              .read<WarehouseStockState>()
+                              .loadMoreInventory(),
+                    icon: appState.isMoreInventoryLoading
+                        ? const SizedBox.square(
+                            dimension: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.expand_more_rounded),
+                    label: Text(
+                      appState.isMoreInventoryLoading
+                          ? 'Loading stock...'
+                          : 'Load more stock',
                     ),
                   ),
-                ),
-                const SizedBox(height: 12),
+                ],
+
+                const SizedBox(height: 22),
               ],
-
-              const SizedBox(height: 8),
-              _buildSectionHeader(
-                'Stock Inventory',
-                _inventoryCountLabel(
-                  filteredInventory.length,
-                  areaInventory.length,
-                ),
-              ),
-              const SizedBox(height: 8),
-              _buildInventoryControls(
-                resultCount: filteredInventory.length,
-                totalCount: areaInventory.length,
-              ),
-              const SizedBox(height: 10),
-
-              if (filteredInventory.isEmpty && !appState.isInventoryLoading)
-                _StockEmptyState(hasActiveFilters: _hasActiveStockFilters)
-              else
-                ...filteredInventory.map(
-                  (item) => _buildInventoryCard(
-                    item,
-                    companyLabel: _companyTitle(companies, selectedCompany),
-                    areaLabel: _selectedAreaTitle(),
-                  ),
-                ),
-
-              const SizedBox(height: 22),
-              _buildStockEntriesSection(appState),
-            ],
+            ),
           ),
         ),
       ),
@@ -245,63 +352,14 @@ class _StockTabState extends State<StockTab> {
         _selectedItemGroup != null;
   }
 
-  List<InventoryItem> _filterAndSortInventory(List<InventoryItem> items) {
-    final query = _stockSearchController.text.trim().toLowerCase();
-
-    final filtered = items.where((item) {
-      final matchesSearch =
-          query.isEmpty ||
-          item.sku.toLowerCase().contains(query) ||
-          item.name.toLowerCase().contains(query) ||
-          (item.category?.toLowerCase().contains(query) ?? false);
-
-      final matchesStatus = switch (_stockStatusFilter) {
-        _StockStatusFilter.all => true,
-        _StockStatusFilter.urgent => item.status == StockStatus.urgent,
-        _StockStatusFilter.lowStock => item.status == StockStatus.lowStock,
-        _StockStatusFilter.inStock => item.status == StockStatus.inStock,
-      };
-
-      final matchesItemGroup =
-          _selectedItemGroup == null || item.category == _selectedItemGroup;
-
-      return matchesSearch && matchesStatus && matchesItemGroup;
-    }).toList();
-
-    filtered.sort((a, b) {
-      return switch (_stockSortOption) {
-        _StockSortOption.urgentFirst => _statusRank(
-          a.status,
-        ).compareTo(_statusRank(b.status)),
-        _StockSortOption.quantityLow => a.quantity.compareTo(b.quantity),
-        _StockSortOption.quantityHigh => b.quantity.compareTo(a.quantity),
-        _StockSortOption.name => a.name.toLowerCase().compareTo(
-          b.name.toLowerCase(),
-        ),
-      };
-    });
-
-    return filtered;
-  }
-
-  int _statusRank(StockStatus status) {
-    return switch (status) {
-      StockStatus.urgent => 0,
-      StockStatus.lowStock => 1,
-      StockStatus.inStock => 2,
-    };
-  }
-
-  String _inventoryCountLabel(int filteredCount, int totalCount) {
-    if (_hasActiveStockFilters) {
-      return '$filteredCount of $totalCount items';
-    }
-    return '$totalCount items';
+  String _inventoryCountLabel(int loadedCount, bool hasMore) {
+    if (hasMore) return '$loadedCount+ items';
+    return '$loadedCount items';
   }
 
   Widget _buildInventoryControls({
     required int resultCount,
-    required int totalCount,
+    required bool hasMore,
   }) {
     return Container(
       width: double.infinity,
@@ -315,7 +373,8 @@ class _StockTabState extends State<StockTab> {
         children: [
           TextField(
             controller: _stockSearchController,
-            onChanged: (_) => setState(() {}),
+            onChanged: _scheduleInventorySearch,
+            onSubmitted: _submitInventorySearch,
             textInputAction: TextInputAction.search,
             style: const TextStyle(
               fontFamily: 'HankenGrotesk',
@@ -344,7 +403,7 @@ class _StockTabState extends State<StockTab> {
                       color: AppColors.slate,
                       onPressed: () {
                         _stockSearchController.clear();
-                        setState(() {});
+                        _scheduleInventorySearch('');
                       },
                     ),
               filled: true,
@@ -386,7 +445,9 @@ class _StockTabState extends State<StockTab> {
               children: [
                 Expanded(
                   child: Text(
-                    '$resultCount result${resultCount == 1 ? '' : 's'} from $totalCount items',
+                    hasMore
+                        ? '$resultCount result${resultCount == 1 ? '' : 's'} loaded'
+                        : '$resultCount result${resultCount == 1 ? '' : 's'}',
                     style: const TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
@@ -402,6 +463,7 @@ class _StockTabState extends State<StockTab> {
                       _stockSortOption = _StockSortOption.urgentFirst;
                       _selectedItemGroup = null;
                     });
+                    unawaited(_refreshInventoryQuery());
                   },
                   style: TextButton.styleFrom(
                     minimumSize: const Size(0, 30),
@@ -409,7 +471,7 @@ class _StockTabState extends State<StockTab> {
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
                   child: const Text(
-                    'Reset',
+                    'Atur ulang',
                     style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900),
                   ),
                 ),
@@ -428,7 +490,10 @@ class _StockTabState extends State<StockTab> {
     return ChoiceChip(
       label: Text(_statusFilterLabel(filter)),
       selected: isSelected,
-      onSelected: (_) => setState(() => _stockStatusFilter = filter),
+      onSelected: (_) {
+        setState(() => _stockStatusFilter = filter);
+        unawaited(_refreshInventoryQuery());
+      },
       showCheckmark: false,
       visualDensity: VisualDensity.compact,
       labelStyle: TextStyle(
@@ -479,6 +544,7 @@ class _StockTabState extends State<StockTab> {
           onChanged: (option) {
             if (option == null) return;
             setState(() => _stockSortOption = option);
+            unawaited(_refreshInventoryQuery());
           },
         ),
       ),
@@ -487,19 +553,19 @@ class _StockTabState extends State<StockTab> {
 
   String _sortLabel(_StockSortOption option) {
     return switch (option) {
-      _StockSortOption.urgentFirst => 'Urgent first',
-      _StockSortOption.quantityLow => 'Qty low-high',
-      _StockSortOption.quantityHigh => 'Qty high-low',
-      _StockSortOption.name => 'Name A-Z',
+      _StockSortOption.urgentFirst => 'Mendesak dulu',
+      _StockSortOption.quantityLow => 'Qty rendah-tinggi',
+      _StockSortOption.quantityHigh => 'Qty tinggi-rendah',
+      _StockSortOption.name => 'Nama A-Z',
     };
   }
 
   String _statusFilterLabel(_StockStatusFilter filter) {
     return switch (filter) {
-      _StockStatusFilter.all => 'All',
-      _StockStatusFilter.urgent => 'Urgent',
-      _StockStatusFilter.lowStock => 'Low',
-      _StockStatusFilter.inStock => 'Healthy',
+      _StockStatusFilter.all => 'Semua',
+      _StockStatusFilter.urgent => 'Mendesak',
+      _StockStatusFilter.lowStock => 'Rendah',
+      _StockStatusFilter.inStock => 'Aman',
     };
   }
 
@@ -512,133 +578,13 @@ class _StockTabState extends State<StockTab> {
     };
   }
 
-  Widget _buildStockEntriesSection(AppState appState) {
-    final entries = appState.stockEntries.take(8).toList();
-
-    if (appState.isStockEntriesLoading) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _buildSectionHeader('Recent Stock Entries', 'Loading'),
-          const SizedBox(height: 8),
-          const LinearProgressIndicator(),
-        ],
-      );
-    }
-
-    if (appState.stockEntriesError != null) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _buildSectionHeader('Recent Stock Entries', 'Error'),
-          const SizedBox(height: 8),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: Colors.red.withValues(alpha: 0.08),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: Colors.red.withValues(alpha: 0.15)),
-            ),
-            child: Text(
-              appState.stockEntriesError!,
-              style: const TextStyle(fontSize: 12, color: Colors.red),
-            ),
-          ),
-        ],
-      );
-    }
-
-    if (entries.isEmpty) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _buildSectionHeader('Recent Stock Entries', '0 entries'),
-          const SizedBox(height: 8),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
-            decoration: BoxDecoration(
-              color: AppColors.white,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(
-                color: AppColors.primary.withValues(alpha: 0.06),
-              ),
-            ),
-            child: const Text(
-              'No stock entries loaded.',
-              style: TextStyle(fontSize: 12, color: AppColors.slate),
-              textAlign: TextAlign.center,
-            ),
-          ),
-        ],
-      );
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _buildSectionHeader('Recent Stock Entries', '${entries.length} latest'),
-        const SizedBox(height: 8),
-        ...entries.map((e) {
-          return Container(
-            width: double.infinity,
-            margin: const EdgeInsets.only(bottom: 8),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: AppColors.white,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(
-                color: AppColors.primary.withValues(alpha: 0.08),
-              ),
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        e.id,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w900,
-                          color: AppColors.navy,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '${e.stockEntryType} - ${e.date}',
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: AppColors.slate,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Text(
-                  e.statusText,
-                  style: const TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w800,
-                    color: AppColors.primary,
-                  ),
-                ),
-              ],
-            ),
-          );
-        }),
-      ],
-    );
-  }
-
   Widget _buildStockFilterBar(
     List<MapEntry<String, String>> companies, {
     required List<InventoryItem> currentItems,
     required List<String> itemGroupOptions,
   }) {
     final companyLabel =
-        _companyTitle(companies, _selectedCompany) ?? 'Semua Company';
+        _companyTitle(companies, _selectedCompany) ?? 'Semua perusahaan';
     final warehouseLabel = _selectedWarehouse == null
         ? 'Semua area'
         : _selectedWarehouse!;
@@ -743,7 +689,7 @@ class _StockTabState extends State<StockTab> {
     required List<InventoryItem> currentItems,
     required List<String> itemGroupOptions,
   }) async {
-    final appState = context.read<AppState>();
+    final appState = context.read<WarehouseStockState>();
     final result = await showModalBottomSheet<_StockFilterValue>(
       context: context,
       isScrollControlled: true,
@@ -759,19 +705,12 @@ class _StockTabState extends State<StockTab> {
       ),
     );
     if (result == null) return;
-    if (result.company != _selectedCompany) {
-      setState(() {
-        _selectedCompany = result.company;
-        _selectedWarehouse = result.warehouse;
-        _selectedItemGroup = result.itemGroup;
-      });
-      appState.refreshInventoryForCompany(result.company);
-      return;
-    }
     setState(() {
+      _selectedCompany = result.company;
       _selectedWarehouse = result.warehouse;
       _selectedItemGroup = result.itemGroup;
     });
+    unawaited(_refreshInventoryQuery());
   }
 
   String? _companyTitle(
@@ -1007,26 +946,18 @@ class _StockFilterSheetState extends State<_StockFilterSheet> {
                 ],
               ),
               const SizedBox(height: 10),
-              DropdownButtonFormField<String>(
-                initialValue: _company,
-                isExpanded: true,
+              ErpSearchableFilterField(
+                label: 'Perusahaan',
+                selectedId: _company,
                 decoration: _sheetInputDecoration(
-                  label: 'Company',
+                  label: 'Perusahaan',
                   icon: Icons.business_rounded,
                 ),
-                items: widget.companies
-                    .map(
-                      (entry) => DropdownMenuItem<String>(
-                        value: entry.key,
-                        child: Text(
-                          entry.value,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    )
-                    .toList(),
-                onChanged: (value) {
+                options: [
+                  for (final entry in widget.companies)
+                    ErpItemOption(id: entry.key, label: entry.value),
+                ],
+                onSelected: (value) {
                   if (value == null) return;
                   setState(() {
                     _company = value;
@@ -1037,31 +968,7 @@ class _StockFilterSheetState extends State<_StockFilterSheet> {
               const SizedBox(height: 12),
               _buildWarehousePickerField(areas),
               const SizedBox(height: 12),
-              DropdownButtonFormField<String?>(
-                initialValue: _itemGroup,
-                isExpanded: true,
-                decoration: _sheetInputDecoration(
-                  label: 'Item Group',
-                  icon: Icons.category_outlined,
-                ),
-                items: [
-                  const DropdownMenuItem<String?>(
-                    value: null,
-                    child: Text('Semua item group'),
-                  ),
-                  ...itemGroups.map(
-                    (group) => DropdownMenuItem<String?>(
-                      value: group,
-                      child: Text(
-                        group,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ),
-                ],
-                onChanged: (value) => setState(() => _itemGroup = value),
-              ),
+              _buildItemGroupPickerField(itemGroups),
               const SizedBox(height: 16),
               Row(
                 children: [
@@ -1080,7 +987,7 @@ class _StockFilterSheetState extends State<_StockFilterSheet> {
                           borderRadius: BorderRadius.circular(14),
                         ),
                       ),
-                      child: const Text('Reset'),
+                      child: const Text('Atur ulang'),
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -1164,6 +1071,46 @@ class _StockFilterSheetState extends State<_StockFilterSheet> {
     setState(() => _warehouse = result.warehouse);
   }
 
+  Widget _buildItemGroupPickerField(List<String> itemGroups) {
+    final selectedLabel = (_itemGroup == null || _itemGroup!.isEmpty)
+        ? 'Semua item group'
+        : _itemGroup!;
+    return InkWell(
+      borderRadius: BorderRadius.circular(16),
+      onTap: () => _openItemGroupPicker(itemGroups),
+      child: InputDecorator(
+        decoration: _sheetInputDecoration(
+          label: 'Item Group',
+          icon: Icons.category_outlined,
+        ).copyWith(suffixIcon: const Icon(Icons.keyboard_arrow_down_rounded)),
+        child: Text(
+          selectedLabel,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            color: AppColors.navy,
+            fontSize: 14,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openItemGroupPicker(List<String> itemGroups) async {
+    final result = await showModalBottomSheet<_ItemGroupPickerValue>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _ItemGroupPickerSheet(
+        itemGroups: itemGroups,
+        selectedItemGroup: _itemGroup,
+      ),
+    );
+    if (!mounted || result == null || result.itemGroup == _itemGroup) return;
+    setState(() => _itemGroup = result.itemGroup);
+  }
+
   String _warehouseTitle(List<StockAreaOption> areas, String? warehouse) {
     if (warehouse == null || warehouse.isEmpty) return 'Semua warehouse';
     for (final area in areas) {
@@ -1193,6 +1140,140 @@ class _StockFilterSheetState extends State<_StockFilterSheet> {
         borderRadius: BorderRadius.circular(16),
         borderSide: BorderSide(
           color: AppColors.primary.withValues(alpha: 0.35),
+        ),
+      ),
+    );
+  }
+}
+
+class _ItemGroupPickerValue {
+  const _ItemGroupPickerValue(this.itemGroup);
+
+  final String? itemGroup;
+}
+
+class _ItemGroupPickerSheet extends StatefulWidget {
+  const _ItemGroupPickerSheet({
+    required this.itemGroups,
+    required this.selectedItemGroup,
+  });
+
+  final List<String> itemGroups;
+  final String? selectedItemGroup;
+
+  @override
+  State<_ItemGroupPickerSheet> createState() => _ItemGroupPickerSheetState();
+}
+
+class _ItemGroupPickerSheetState extends State<_ItemGroupPickerSheet> {
+  final TextEditingController _searchController = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final query = _query.trim().toLowerCase();
+    final filteredGroups = query.isEmpty
+        ? widget.itemGroups
+        : widget.itemGroups
+              .where((group) => group.toLowerCase().contains(query))
+              .toList(growable: false);
+
+    return SafeArea(
+      child: Container(
+        margin: const EdgeInsets.all(12),
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.78,
+        ),
+        padding: EdgeInsets.only(
+          left: 16,
+          right: 16,
+          top: 16,
+          bottom: 16 + MediaQuery.of(context).viewInsets.bottom,
+        ),
+        decoration: BoxDecoration(
+          color: AppColors.white,
+          borderRadius: BorderRadius.circular(22),
+          boxShadow: AppColors.cardShadow,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Pilih Item Group',
+                    style: TextStyle(
+                      color: AppColors.navy,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  icon: const Icon(Icons.close_rounded),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _searchController,
+              onChanged: (value) => setState(() => _query = value),
+              decoration: InputDecoration(
+                hintText: 'Cari item group...',
+                prefixIcon: const Icon(Icons.search_rounded),
+                filled: true,
+                fillColor: AppColors.background,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(16),
+                  borderSide: BorderSide.none,
+                ),
+                suffixIcon: _query.isEmpty
+                    ? null
+                    : IconButton(
+                        onPressed: () {
+                          _searchController.clear();
+                          setState(() => _query = '');
+                        },
+                        icon: const Icon(Icons.close_rounded),
+                      ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Flexible(
+              child: ListView.builder(
+                shrinkWrap: true,
+                itemCount: filteredGroups.length + 1,
+                itemBuilder: (context, index) {
+                  if (index == 0) {
+                    return _WarehousePickerTile(
+                      title: 'Semua item group',
+                      selected: widget.selectedItemGroup == null,
+                      onTap: () => Navigator.of(
+                        context,
+                      ).pop(const _ItemGroupPickerValue(null)),
+                    );
+                  }
+                  final group = filteredGroups[index - 1];
+                  return _WarehousePickerTile(
+                    title: group,
+                    selected: widget.selectedItemGroup == group,
+                    onTap: () => Navigator.of(
+                      context,
+                    ).pop(_ItemGroupPickerValue(group)),
+                  );
+                },
+              ),
+            ),
+          ],
         ),
       ),
     );

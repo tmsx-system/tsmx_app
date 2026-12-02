@@ -3,15 +3,15 @@ import 'package:provider/provider.dart';
 
 import '../../models/erp_summary.dart';
 import '../../models/finance_accounting.dart';
-import '../../state/app_state.dart';
+import '../../state/finance/finance_state.dart';
 import '../../theme/app_colors.dart';
-import '../../utils/date_range_presets.dart';
 import '../../utils/erp_format.dart';
-import '../../utils/num_parse.dart';
 import '../../widgets/erp/erp_empty_state.dart';
 import '../../widgets/erp/erp_error_box.dart';
+import '../../utils/erp_error_message.dart';
 import '../../widgets/erp/erp_detail_sheet.dart';
 import '../../widgets/erp/erp_filter_tools.dart';
+import '../../widgets/erp/erp_item_autocomplete_field.dart';
 import '../../widgets/responsive/responsive_layout.dart';
 import '../shared/role_main_screen.dart';
 
@@ -53,8 +53,8 @@ class _FinanceMainScreenState extends State<FinanceMainScreen> {
   }
 
   Future<_FinanceAccess> _loadAccess() async {
-    final state = context.read<AppState>();
-    await state.frappeService.ensureLoggedIn();
+    final state = context.read<FinanceState>();
+    await state.ensureLoggedIn();
 
     final results = await Future.wait<bool>([
       state.canReadDoctype('Payment Entry'),
@@ -67,7 +67,7 @@ class _FinanceMainScreenState extends State<FinanceMainScreen> {
       state.canCreateDoctype('Journal Entry'),
     ]);
 
-    var access = _FinanceAccess(
+    return _FinanceAccess(
       canReadPaymentEntry: results[0],
       canCreatePaymentEntry: results[1],
       canReadSalesInvoice: results[2],
@@ -77,23 +77,6 @@ class _FinanceMainScreenState extends State<FinanceMainScreen> {
       canReadJournalEntry: results[6],
       canCreateJournalEntry: results[7],
     );
-
-    if (!access.hasAnyFinanceAccess) {
-      final legacyFinance = state.canUseFinance;
-      final legacyAccounting = state.canUseAccounting;
-      access = _FinanceAccess(
-        canReadPaymentEntry: legacyFinance,
-        canCreatePaymentEntry: legacyFinance,
-        canReadSalesInvoice: legacyFinance,
-        canReadPurchaseInvoice: legacyFinance,
-        canReadAccount: legacyFinance || legacyAccounting,
-        canReadGlEntry: legacyFinance || legacyAccounting,
-        canReadJournalEntry: legacyAccounting,
-        canCreateJournalEntry: legacyAccounting,
-      );
-    }
-
-    return access;
   }
 
   @override
@@ -149,7 +132,8 @@ class _FinanceMainScreenState extends State<FinanceMainScreen> {
           title: isAccounting ? 'Accounting' : 'Finance',
           fallbackUsername: isAccounting ? 'Accounting' : 'Finance',
           initialTabIndex: initialIndex < 0 ? 0 : initialIndex,
-          onInitialize: (state) async => state.frappeService.ensureLoggedIn(),
+          onInitialize: (context) async =>
+              context.read<FinanceState>().ensureLoggedIn(),
           screensBuilder: (_) => [
             for (final entry in entries)
               _FinanceWorkspaceTab(initialView: entry.view, access: access),
@@ -200,6 +184,17 @@ class _FinanceAccess {
       canUseCashBank || canUseReceivablePayable || canUseAccounting;
   bool get hasAnyFinanceAccess =>
       canUseDashboard || canCreatePaymentEntry || canCreateJournalEntry;
+
+  FinanceDataAccess toDataAccess() {
+    return FinanceDataAccess(
+      canReadPaymentEntry: canReadPaymentEntry,
+      canReadSalesInvoice: canReadSalesInvoice,
+      canReadPurchaseInvoice: canReadPurchaseInvoice,
+      canReadAccount: canReadAccount,
+      canReadGlEntry: canReadGlEntry,
+      canReadJournalEntry: canReadJournalEntry,
+    );
+  }
 
   List<_FinanceTabEntry> entries({required bool accountingOnly}) {
     final entries = <_FinanceTabEntry>[];

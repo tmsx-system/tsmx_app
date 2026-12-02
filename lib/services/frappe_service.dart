@@ -1,12 +1,15 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import '../config/app_config.dart';
+import '../utils/erp_error_message.dart';
 
 class FrappeService {
   static const int maxPageLength = 10000;
+  static const Duration _requestTimeout = Duration(seconds: 20);
 
   String baseUrl;
   String? username;
@@ -297,6 +300,7 @@ class FrappeService {
     required String filePath,
     required String doctype,
     required String documentName,
+    String? fieldname,
   }) async {
     await ensureLoggedIn();
     final request = http.MultipartRequest(
@@ -311,6 +315,8 @@ class FrappeService {
       'doctype': doctype,
       'docname': documentName,
       'is_private': '0',
+      if (fieldname != null && fieldname.trim().isNotEmpty)
+        'fieldname': fieldname.trim(),
     });
     request.files.add(await http.MultipartFile.fromPath('file', filePath));
 
@@ -366,10 +372,66 @@ class FrappeService {
     );
     if (!header.startsWith('%PDF')) {
       throw Exception(
-        'ERPNext tidak mengembalikan PDF. Pastikan Print Format Sales Order tersedia.',
+        'ERPNext tidak mengembalikan PDF. Pastikan Print Format tersedia.',
       );
     }
     return response.bodyBytes;
+  }
+
+  Future<List<String>> fetchPrintFormats(String doctype) async {
+    List<Map<String, dynamic>> rows;
+    try {
+      rows = await fetchResource(
+        'Print Format',
+        fields: const ['name', 'print_format_type'],
+        filters: [
+          ['doc_type', '=', doctype],
+          ['disabled', '=', 0],
+        ],
+        orderBy: 'name asc',
+        limit: 100,
+      );
+    } catch (_) {
+      rows = await fetchResource(
+        'Print Format',
+        fields: const ['name'],
+        filters: [
+          ['doc_type', '=', doctype],
+          ['disabled', '=', 0],
+        ],
+        orderBy: 'name asc',
+        limit: 100,
+      );
+    }
+
+    final names = <String>[];
+    for (final row in rows) {
+      final name = row['name']?.toString().trim() ?? '';
+      if (name.isEmpty) continue;
+      final type = (row['print_format_type']?.toString() ?? '').toLowerCase();
+      if (type == 'js') continue;
+      if (!names.contains(name)) names.add(name);
+    }
+    if (!names.any((name) => name.toLowerCase() == 'standard')) {
+      names.insert(0, 'Standard');
+    }
+    return names;
+  }
+
+  Future<String?> resolvePrintFormat(
+    String doctype, {
+    String? preferred,
+  }) async {
+    final wanted = preferred?.trim();
+    try {
+      final names = await fetchPrintFormats(doctype);
+      if (wanted != null && names.contains(wanted)) return wanted;
+      for (final name in names) {
+        if (name.toLowerCase().contains('struk')) return name;
+      }
+      if (names.isNotEmpty) return names.first;
+    } catch (_) {}
+    return wanted;
   }
 
   Future<void> updateDocument(
@@ -399,6 +461,27 @@ class FrappeService {
     }
   }
 
+  Future<dynamic> getMethod(
+    String method, {
+    Map<String, String>? query,
+  }) async {
+    await ensureLoggedIn();
+    final uri = Uri.parse(
+      '$baseUrl/api/method/$method',
+    ).replace(queryParameters: query);
+    final result = await _sendJsonWithRelogin(() => _get(uri), uri: uri);
+    final response = result.response;
+    final decoded = result.decoded;
+    if (response.statusCode != 200) {
+      throw Exception(_extractFrappeError(decoded, response.statusCode));
+    }
+    if (decoded is Map && decoded['exc'] != null) {
+      throw Exception(_extractFrappeError(decoded, response.statusCode));
+    }
+    if (decoded is Map) return decoded['message'];
+    return decoded;
+  }
+
   Future<dynamic> callMethod(
     String method, {
     Map<String, dynamic>? args,
@@ -422,7 +505,7 @@ class FrappeService {
     }
 
     if (decoded is Map && decoded['exc'] != null) {
-      throw Exception(decoded['exc'].toString());
+      throw Exception(_extractFrappeError(decoded, response.statusCode));
     }
 
     if (decoded is Map) {
@@ -441,6 +524,7 @@ class FrappeService {
     String? priceList,
     String? currency,
     String? customerGroup,
+    String? uom,
     bool ignorePricingRule = false,
   }) async {
     final pricingArgs = <String, dynamic>{
@@ -466,6 +550,7 @@ class FrappeService {
         'currency': currency.trim(),
       if (customerGroup != null && customerGroup.trim().isNotEmpty)
         'customer_group': customerGroup.trim(),
+      if (uom != null && uom.trim().isNotEmpty) 'uom': uom.trim(),
     };
 
     final result = await callMethod(
@@ -555,12 +640,32 @@ class FrappeService {
         .toList();
   }
 
+  static void logTiming(String label, int milliseconds) {
+    developer.log('$milliseconds ms $label', name: 'tmsx.timing');
+    debugPrint('[tmsx.timing] $milliseconds ms $label');
+  }
+
   Future<Map<String, dynamic>> submitDocument(
     String doctype,
     String name,
   ) async {
+    final total = Stopwatch()..start();
+    final getWatch = Stopwatch()..start();
     final doc = await fetchDocument(doctype, name);
+    getWatch.stop();
+    logTiming('GET document $doctype $name', getWatch.elapsedMilliseconds);
+
+    final postWatch = Stopwatch()..start();
     final result = await callMethod('frappe.client.submit', args: {'doc': doc});
+    postWatch.stop();
+    logTiming(
+      'POST frappe.client.submit $doctype $name',
+      postWatch.elapsedMilliseconds,
+    );
+    logTiming(
+      'submitDocument total $doctype $name',
+      total.elapsedMilliseconds,
+    );
     if (result is Map<String, dynamic>) return result;
     if (result is Map) return Map<String, dynamic>.from(result);
     return fetchDocument(doctype, name);
@@ -600,6 +705,7 @@ class FrappeService {
     Object? body,
   }) async {
     final httpClient = HttpClient();
+    httpClient.connectionTimeout = _requestTimeout;
     try {
       final request = await httpClient.putUrl(uri);
       request.headers.set(HttpHeaders.acceptHeader, 'application/json');
@@ -620,8 +726,11 @@ class FrappeService {
         request.write(body.toString());
       }
 
-      final response = await request.close();
-      final responseBody = await response.transform(utf8.decoder).join();
+      final response = await request.close().timeout(_requestTimeout);
+      final responseBody = await response
+          .transform(utf8.decoder)
+          .join()
+          .timeout(_requestTimeout);
       _updateCookiesFromHeaders(response.headers);
       final responseHeaders = <String, String>{};
       response.headers.forEach((name, values) {
@@ -633,6 +742,12 @@ class FrappeService {
         headers: responseHeaders,
         reasonPhrase: response.reasonPhrase,
       );
+    } on TimeoutException catch (error) {
+      throw Exception(_friendlyNetworkError(error, uri));
+    } on SocketException catch (error) {
+      throw Exception(_friendlyNetworkError(error, uri));
+    } on HandshakeException catch (error) {
+      throw Exception(_friendlyNetworkError(error, uri));
     } finally {
       httpClient.close(force: true);
     }
@@ -644,6 +759,7 @@ class FrappeService {
     Object? body,
   }) async {
     final httpClient = HttpClient();
+    httpClient.connectionTimeout = _requestTimeout;
     try {
       final request = await httpClient.postUrl(uri);
       request.headers.set(HttpHeaders.acceptHeader, 'application/json');
@@ -677,8 +793,11 @@ class FrappeService {
         sentRequestHeaders[name] = values.join(',');
       });
 
-      final response = await request.close();
-      final responseBody = await response.transform(utf8.decoder).join();
+      final response = await request.close().timeout(_requestTimeout);
+      final responseBody = await response
+          .transform(utf8.decoder)
+          .join()
+          .timeout(_requestTimeout);
       _updateCookiesFromHeaders(response.headers);
       final responseHeaders = <String, String>{};
       response.headers.forEach((name, values) {
@@ -700,6 +819,12 @@ class FrappeService {
         headers: responseHeaders,
         reasonPhrase: response.reasonPhrase,
       );
+    } on TimeoutException catch (error) {
+      throw Exception(_friendlyNetworkError(error, uri));
+    } on SocketException catch (error) {
+      throw Exception(_friendlyNetworkError(error, uri));
+    } on HandshakeException catch (error) {
+      throw Exception(_friendlyNetworkError(error, uri));
     } finally {
       httpClient.close(force: true);
     }
@@ -707,6 +832,7 @@ class FrappeService {
 
   Future<http.Response> _get(Uri uri, {Map<String, String>? headers}) async {
     final httpClient = HttpClient();
+    httpClient.connectionTimeout = _requestTimeout;
     try {
       final request = await httpClient.getUrl(uri);
       request.headers.set(HttpHeaders.acceptHeader, 'application/json');
@@ -728,8 +854,11 @@ class FrappeService {
         sentRequestHeaders[name] = values.join(',');
       });
 
-      final response = await request.close();
-      final responseBody = await response.transform(utf8.decoder).join();
+      final response = await request.close().timeout(_requestTimeout);
+      final responseBody = await response
+          .transform(utf8.decoder)
+          .join()
+          .timeout(_requestTimeout);
       _updateCookiesFromHeaders(response.headers);
       final responseHeaders = <String, String>{};
       response.headers.forEach((name, values) {
@@ -751,6 +880,12 @@ class FrappeService {
         headers: responseHeaders,
         reasonPhrase: response.reasonPhrase,
       );
+    } on TimeoutException catch (error) {
+      throw Exception(_friendlyNetworkError(error, uri));
+    } on SocketException catch (error) {
+      throw Exception(_friendlyNetworkError(error, uri));
+    } on HandshakeException catch (error) {
+      throw Exception(_friendlyNetworkError(error, uri));
     } finally {
       httpClient.close(force: true);
     }
@@ -761,6 +896,7 @@ class FrappeService {
     Map<String, String>? headers,
   }) async {
     final httpClient = HttpClient();
+    httpClient.connectionTimeout = _requestTimeout;
     try {
       final request = await httpClient.getUrl(uri);
       request.headers.set(HttpHeaders.acceptHeader, 'application/pdf');
@@ -782,8 +918,10 @@ class FrappeService {
         sentRequestHeaders[name] = values.join(',');
       });
 
-      final response = await request.close();
-      final responseBytes = await consolidateHttpClientResponseBytes(response);
+      final response = await request.close().timeout(_requestTimeout);
+      final responseBytes = await consolidateHttpClientResponseBytes(
+        response,
+      ).timeout(_requestTimeout);
       _updateCookiesFromHeaders(response.headers);
       final responseHeaders = <String, String>{};
       response.headers.forEach((name, values) {
@@ -805,6 +943,12 @@ class FrappeService {
         headers: responseHeaders,
         reasonPhrase: response.reasonPhrase,
       );
+    } on TimeoutException catch (error) {
+      throw Exception(_friendlyNetworkError(error, uri));
+    } on SocketException catch (error) {
+      throw Exception(_friendlyNetworkError(error, uri));
+    } on HandshakeException catch (error) {
+      throw Exception(_friendlyNetworkError(error, uri));
     } finally {
       httpClient.close(force: true);
     }
@@ -812,6 +956,7 @@ class FrappeService {
 
   Future<http.Response> _delete(Uri uri, {Map<String, String>? headers}) async {
     final httpClient = HttpClient();
+    httpClient.connectionTimeout = _requestTimeout;
     try {
       final request = await httpClient.deleteUrl(uri);
       request.headers.set(HttpHeaders.acceptHeader, 'application/json');
@@ -828,8 +973,11 @@ class FrappeService {
       }
       request.headers.removeAll(HttpHeaders.expectHeader);
 
-      final response = await request.close();
-      final responseBody = await response.transform(utf8.decoder).join();
+      final response = await request.close().timeout(_requestTimeout);
+      final responseBody = await response
+          .transform(utf8.decoder)
+          .join()
+          .timeout(_requestTimeout);
       _updateCookiesFromHeaders(response.headers);
       final responseHeaders = <String, String>{};
       response.headers.forEach((name, values) {
@@ -841,9 +989,32 @@ class FrappeService {
         headers: responseHeaders,
         reasonPhrase: response.reasonPhrase,
       );
+    } on TimeoutException catch (error) {
+      throw Exception(_friendlyNetworkError(error, uri));
+    } on SocketException catch (error) {
+      throw Exception(_friendlyNetworkError(error, uri));
+    } on HandshakeException catch (error) {
+      throw Exception(_friendlyNetworkError(error, uri));
     } finally {
       httpClient.close(force: true);
     }
+  }
+
+  String _friendlyNetworkError(Object error, Uri uri) {
+    final host = uri.host.isEmpty ? 'ERPNext' : uri.host;
+    final message = error.toString().toLowerCase();
+    if (error is TimeoutException) {
+      return 'Koneksi ke $host timeout. Periksa internet atau coba lagi.';
+    }
+    if (message.contains('failed host lookup') ||
+        message.contains('no address associated') ||
+        message.contains('nodename nor servname')) {
+      return 'Site $host tidak bisa ditemukan. Periksa koneksi internet, DNS, atau kode perusahaan.';
+    }
+    if (error is HandshakeException) {
+      return 'Koneksi SSL ke $host gagal. Periksa sertifikat HTTPS site ERPNext.';
+    }
+    return 'Tidak bisa terhubung ke $host. Periksa koneksi internet atau jaringan perangkat.';
   }
 
   void _updateCookiesFromHeaders(HttpHeaders headers) {
@@ -863,6 +1034,11 @@ class FrappeService {
         }
       }
     });
+  }
+
+  String? get sessionCookieHeader {
+    if (_cookies.isEmpty) return null;
+    return _cookieHeader();
   }
 
   String _cookieHeader() {
@@ -958,27 +1134,15 @@ class FrappeService {
     final message = parsed.isEmpty ? raw.trim() : parsed;
     final lower = message.toLowerCase();
 
-    if (lower.contains('permissionerror') ||
-        lower.contains('not permitted') ||
-        lower.contains('insufficient permission')) {
-      return 'Akses ERPNext tidak diizinkan untuk data ini.';
+    // Keep Query Report permission details — callers need to distinguish
+    // Report roles vs Ref DocType "Report" permission.
+    if (lower.contains("don't have access to report") ||
+        lower.contains('dont have access to report') ||
+        lower.contains('permission to get a report on')) {
+      return _stripFrappeExceptionPrefix(message);
     }
-    if (lower.contains('doctype') &&
-        (lower.contains('not found') ||
-            lower.contains('does not exist') ||
-            lower.contains('tidak ditemukan'))) {
-      final doctype = _extractMissingDoctype(message);
-      return doctype == null
-          ? 'Fitur belum aktif di site ERPNext ini.'
-          : 'Fitur $doctype belum aktif di site ERPNext ini.';
-    }
-    if (statusCode == 401 || statusCode == 403) {
-      return 'Session atau akses ERPNext tidak diizinkan.';
-    }
-    if (statusCode == 404) {
-      return 'Data atau endpoint ERPNext tidak ditemukan.';
-    }
-    return message;
+
+    return ErpErrorMessage.fromFrappe(message, statusCode: statusCode);
   }
 
   static String _parseServerMessage(String raw) {
@@ -1019,25 +1183,15 @@ class FrappeService {
     return item?.toString() ?? '';
   }
 
-  static String? _extractMissingDoctype(String message) {
-    final patterns = [
-      RegExp(
-        r'DocType\s+(.+?)\s+(?:tidak ditemukan|not found|does not exist)',
-        caseSensitive: false,
-      ),
-      RegExp(
-        r'(.+?)\s+DocType\s+(?:tidak ditemukan|not found|does not exist)',
-        caseSensitive: false,
-      ),
-    ];
-    for (final pattern in patterns) {
-      final match = pattern.firstMatch(message);
-      final value = match?.group(1)?.trim();
-      if (value != null && value.isNotEmpty) {
-        return value.replaceAll(RegExp(r'["`.]'), '').trim();
-      }
-    }
-    return null;
+  static String _stripFrappeExceptionPrefix(String message) {
+    final cleaned = message
+        .replaceFirst(
+          RegExp(r'^frappe\.exceptions\.[A-Za-z]+:\s*'),
+          '',
+        )
+        .replaceFirst(RegExp(r'^[A-Za-z]*Error:\s*'), '')
+        .trim();
+    return cleaned.isEmpty ? message.trim() : cleaned;
   }
 
   void _logHttpError({

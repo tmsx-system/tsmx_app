@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../../../state/app_state.dart';
+import '../../../state/spg/spg_state.dart';
 import '../../../theme/app_colors.dart';
 import '../../../widgets/erp/erp_empty_state.dart';
 import '../../../widgets/erp/erp_error_box.dart';
+import '../../../utils/erp_error_message.dart';
 import '../../../widgets/erp/erp_section_widgets.dart';
 import '../../../widgets/responsive/responsive_layout.dart';
 import 'create_spg_daily_report_screen.dart';
@@ -19,6 +20,8 @@ class SpgDailyReportTab extends StatefulWidget {
 class _SpgDailyReportTabState extends State<SpgDailyReportTab> {
   List<Map<String, dynamic>> _records = const [];
   bool _loading = true;
+  bool _canWrite = false;
+  bool _canSubmit = false;
   String? _error;
 
   @override
@@ -33,11 +36,23 @@ class _SpgDailyReportTabState extends State<SpgDailyReportTab> {
       _error = null;
     });
     try {
-      final records = await context.read<AppState>().fetchSpgDailyReports();
+      final state = context.read<SpgState>();
+      final records = await state.fetchSpgDailyReports();
+      final draftName = _firstDraftName(records);
+      final permissions = await Future.wait<bool>([
+        state.canWriteSpgDailyReport(docname: draftName),
+        state.canSubmitSpgDailyReport(docname: draftName),
+      ]);
       if (!mounted) return;
-      setState(() => _records = records);
+      setState(() {
+        _records = records;
+        _canWrite = permissions[0];
+        _canSubmit = permissions[1];
+      });
     } catch (error) {
-      if (mounted) setState(() => _error = error.toString());
+      if (mounted) {
+        setState(() => _error = captureErpError(context, error));
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -48,6 +63,62 @@ class _SpgDailyReportTabState extends State<SpgDailyReportTab> {
       MaterialPageRoute(builder: (_) => const CreateSpgDailyReportScreen()),
     );
     if (created == true && mounted) await _load();
+  }
+
+  Future<void> _openEdit(String name) async {
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => CreateSpgDailyReportScreen(existingName: name),
+      ),
+    );
+    if (saved == true && mounted) await _load();
+  }
+
+  Future<void> _submit(String name) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Submit Report Selling'),
+        content: Text('Submit $name?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Submit'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await context.read<SpgState>().submitSpgDailyReport(name);
+      if (mounted) await _load();
+    } catch (error) {
+      if (mounted) {
+        setState(() => _error = captureErpError(context, error));
+      }
+    }
+  }
+
+  int _docStatus(Map<String, dynamic> row) =>
+      int.tryParse(row['docstatus']?.toString() ?? '') ?? 0;
+
+  String _firstDraftName(List<Map<String, dynamic>> records) {
+    for (final row in records) {
+      if (_docStatus(row) != 0) continue;
+      final name = row['name']?.toString().trim() ?? '';
+      if (name.isNotEmpty) return name;
+    }
+    return '';
+  }
+
+  String _statusLabel(int docstatus) {
+    if (docstatus == 1) return 'Submitted';
+    if (docstatus == 2) return 'Cancelled';
+    return 'Draft';
   }
 
   @override
@@ -106,6 +177,8 @@ class _SpgDailyReportTabState extends State<SpgDailyReportTab> {
     final employee = row['employee']?.toString() ?? '-';
     final date =
         row['report_date']?.toString() ?? row['modified']?.toString() ?? '-';
+    final docstatus = _docStatus(row);
+    final isDraft = docstatus == 0;
     return Material(
       color: Colors.transparent,
       borderRadius: BorderRadius.circular(24),
@@ -182,13 +255,53 @@ class _SpgDailyReportTabState extends State<SpgDailyReportTab> {
                           label: 'Selling',
                           color: AppColors.primary,
                         ),
+                        _MetaPill(
+                          icon: Icons.flag_outlined,
+                          label: _statusLabel(docstatus),
+                          color: isDraft
+                              ? const Color(0xFF0891B2)
+                              : AppColors.primary,
+                        ),
                       ],
                     ),
                   ],
                 ),
               ),
-              const SizedBox(width: 8),
-              const Icon(Icons.chevron_right_rounded, color: AppColors.slate),
+              PopupMenuButton<String>(
+                tooltip: 'Aksi',
+                padding: EdgeInsets.zero,
+                icon: const Icon(Icons.more_vert_rounded, color: AppColors.slate),
+                onSelected: (value) {
+                  if (value == 'detail') _showDetail(name);
+                  if (value == 'edit') _openEdit(name);
+                  if (value == 'submit') _submit(name);
+                },
+                itemBuilder: (context) => [
+                  const PopupMenuItem(
+                    value: 'detail',
+                    child: _ReportMenuLabel(
+                      icon: Icons.visibility_outlined,
+                      label: 'Lihat Detail',
+                    ),
+                  ),
+                  if (isDraft && _canWrite)
+                    const PopupMenuItem(
+                      value: 'edit',
+                      child: _ReportMenuLabel(
+                        icon: Icons.edit_outlined,
+                        label: 'Edit',
+                      ),
+                    ),
+                  if (isDraft && _canSubmit)
+                    const PopupMenuItem(
+                      value: 'submit',
+                      child: _ReportMenuLabel(
+                        icon: Icons.verified_outlined,
+                        label: 'Submit',
+                      ),
+                    ),
+                ],
+              ),
             ],
           ),
         ),
@@ -198,19 +311,62 @@ class _SpgDailyReportTabState extends State<SpgDailyReportTab> {
 
   Future<void> _showDetail(String name) async {
     try {
-      final detail = await context.read<AppState>().fetchSpgDailyReportDetail(
-        name,
-      );
+      final state = context.read<SpgState>();
+      final detail = await state.fetchSpgDailyReportDetail(name);
+      if (!mounted) return;
+      final isDraft = _docStatus(detail) == 0;
+      final canEdit = isDraft &&
+          (_canWrite || await state.canWriteSpgDailyReport(docname: name));
+      final canSubmit = isDraft &&
+          (_canSubmit || await state.canSubmitSpgDailyReport(docname: name));
       if (!mounted) return;
       showModalBottomSheet<void>(
         context: context,
         isScrollControlled: true,
         backgroundColor: Colors.transparent,
-        builder: (_) => _SpgDailyReportDetailSheet(detail: detail),
+        builder: (sheetContext) => _SpgDailyReportDetailSheet(
+          detail: detail,
+          canEdit: canEdit,
+          canSubmit: canSubmit,
+          onEdit: () {
+            Navigator.pop(sheetContext);
+            _openEdit(name);
+          },
+          onSubmit: () async {
+            Navigator.pop(sheetContext);
+            await _submit(name);
+          },
+        ),
       );
     } catch (error) {
-      if (mounted) setState(() => _error = error.toString());
+      if (mounted) {
+        setState(() => _error = captureErpError(context, error));
+      }
     }
+  }
+}
+
+class _ReportMenuLabel extends StatelessWidget {
+  final IconData icon;
+  final String label;
+
+  const _ReportMenuLabel({required this.icon, required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Icon(icon, size: 18, color: AppColors.primary),
+        const SizedBox(width: 10),
+        Text(
+          label,
+          style: const TextStyle(
+            color: AppColors.navy,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+      ],
+    );
   }
 }
 
@@ -325,8 +481,18 @@ class _SpgListHeader extends StatelessWidget {
 
 class _SpgDailyReportDetailSheet extends StatelessWidget {
   final Map<String, dynamic> detail;
+  final bool canEdit;
+  final bool canSubmit;
+  final VoidCallback onEdit;
+  final VoidCallback onSubmit;
 
-  const _SpgDailyReportDetailSheet({required this.detail});
+  const _SpgDailyReportDetailSheet({
+    required this.detail,
+    required this.canEdit,
+    required this.canSubmit,
+    required this.onEdit,
+    required this.onSubmit,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -385,6 +551,30 @@ class _SpgDailyReportDetailSheet extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 12),
+              if (canEdit || canSubmit) ...[
+                Row(
+                  children: [
+                    if (canEdit)
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: onEdit,
+                          icon: const Icon(Icons.edit_outlined),
+                          label: const Text('Edit'),
+                        ),
+                      ),
+                    if (canEdit && canSubmit) const SizedBox(width: 10),
+                    if (canSubmit)
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: onSubmit,
+                          icon: const Icon(Icons.verified_outlined),
+                          label: const Text('Submit'),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+              ],
               if (rows.isEmpty)
                 const ErpEmptyState(title: 'Belum ada item selling')
               else
@@ -405,7 +595,9 @@ class _SpgDailyReportDetailSheet extends StatelessWidget {
   }
 
   Widget _itemCard(Map<String, dynamic> row) {
-    final item = row['item']?.toString() ?? '';
+    final item = row['item_group']?.toString().trim().isNotEmpty == true
+        ? row['item_group'].toString()
+        : row['item']?.toString() ?? '';
     final uom = row['uom']?.toString() ?? '';
     return Card(
       margin: const EdgeInsets.only(bottom: 8),

@@ -1,14 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../../state/app_state.dart';
+import '../../state/warehouse/warehouse_stock_state.dart';
 import '../../theme/app_colors.dart';
 import '../../widgets/responsive/responsive_layout.dart';
 import '../shared/role_main_screen.dart';
 import 'inventory/warehouse_inventory_tab.dart';
-import 'operation/warehouse_operations_tab.dart';
+import 'transaction/warehouse_operations_tab.dart';
 import 'overview/warehouse_overview_tab.dart';
 import 'quality/warehouse_quality_tab.dart';
+import 'reject/reject_tab.dart';
 
 class WarehouseMainScreen extends StatefulWidget {
   final int initialTabIndex;
@@ -28,6 +29,7 @@ class WarehouseMainScreen extends StatefulWidget {
 
 class _WarehouseMainScreenState extends State<WarehouseMainScreen> {
   Future<_WarehouseDoctypePermissions>? _permissionsFuture;
+  final Set<String> _loadedTabs = <String>{};
 
   @override
   void didChangeDependencies() {
@@ -63,18 +65,41 @@ class _WarehouseMainScreenState extends State<WarehouseMainScreen> {
       title: widget.qualityOnly ? 'Quality Control' : 'Warehouse',
       fallbackUsername: widget.qualityOnly ? 'Quality Control' : 'Warehouse',
       initialTabIndex: initial,
-      onInitialize: (state) async {
-        await Future.wait([
-          if (permissions.canReadWarehouse) state.refreshWarehouses(),
-          if (permissions.canReadStock) state.refreshInventory(),
-          if (permissions.canReadStockEntry) state.refreshStockEntries(),
-        ]);
-      },
+      onTabChanged: (context, index) =>
+          _ensureWarehouseTabLoaded(context, entries[index].key, permissions),
       screensBuilder: (onMenuSelected) => entries
           .map((entry) => entry.builder(onMenuSelected))
           .toList(growable: false),
       destinations: entries.map((entry) => entry.destination).toList(),
     );
+  }
+
+  Future<void> _ensureWarehouseTabLoaded(
+    BuildContext context,
+    String key,
+    _WarehouseDoctypePermissions permissions,
+  ) async {
+    if (!_loadedTabs.add(key)) return;
+    final state = context.read<WarehouseStockState>();
+    switch (key) {
+      case 'home':
+        await Future.wait([
+          if (permissions.canReadWarehouse && state.warehouses.isEmpty)
+            state.refreshWarehouses(),
+          if (permissions.canReadStock && state.inventory.isEmpty)
+            state.refreshInventory(),
+        ]);
+        break;
+      case 'ops':
+        if (permissions.canReadWarehouse && state.warehouses.isEmpty) {
+          await state.refreshWarehouses();
+        }
+        break;
+      case 'stock':
+      case 'qc':
+      case 'reject':
+        break;
+    }
   }
 
   List<_WarehouseMenuEntry> _buildMenuEntries(
@@ -102,7 +127,7 @@ class _WarehouseMainScreenState extends State<WarehouseMainScreen> {
           destination: NavigationDestination(
             icon: Icon(Icons.swap_horiz_outlined),
             selectedIcon: Icon(Icons.swap_horiz_rounded),
-            label: 'Operasi',
+            label: 'Transaksi',
           ),
           builder: _operationsTab,
         ),
@@ -118,6 +143,19 @@ class _WarehouseMainScreenState extends State<WarehouseMainScreen> {
             label: 'Stok',
           ),
           builder: _inventoryTab,
+        ),
+      );
+    }
+    if (!widget.qualityOnly && permissions.canReadReject) {
+      entries.add(
+        const _WarehouseMenuEntry(
+          key: 'reject',
+          destination: NavigationDestination(
+            icon: Icon(Icons.highlight_off_outlined),
+            selectedIcon: Icon(Icons.highlight_off_rounded),
+            label: 'Rejected',
+          ),
+          builder: _rejectTab,
         ),
       );
     }
@@ -138,13 +176,7 @@ class _WarehouseMainScreenState extends State<WarehouseMainScreen> {
   }
 
   Future<_WarehouseDoctypePermissions> _loadPermissions() async {
-    final state = context.read<AppState>();
-    if (state.mobileAccess.isAdministrator ||
-        state.mobileAccess.isDeveloper ||
-        state.mobileAccess.isCompanyAdministrator ||
-        state.mobileAccess.isDirector) {
-      return _WarehouseDoctypePermissions.fullAccess();
-    }
+    final state = context.read<WarehouseStockState>();
     final results = await Future.wait([
       state.canReadDoctype('Warehouse'),
       state.canReadDoctype('Bin'),
@@ -153,8 +185,10 @@ class _WarehouseMainScreenState extends State<WarehouseMainScreen> {
       state.canCreateDoctype('Stock Entry'),
       state.canReadDoctype('Stock Reconciliation'),
       state.canCreateDoctype('Stock Reconciliation'),
+      state.canReadDoctype('Ripening Monitoring'),
+      state.canCreateDoctype('Ripening Monitoring'),
       state.canReadDoctype('Quality Inspection'),
-      state.canCreateDoctype('Quality Inspection'),
+      state.canReadDoctype('Reject'),
     ]);
     final permissions = _WarehouseDoctypePermissions(
       canReadWarehouse: results[0],
@@ -164,18 +198,10 @@ class _WarehouseMainScreenState extends State<WarehouseMainScreen> {
       canCreateStockEntry: results[4],
       canReadStockReconciliation: results[5],
       canCreateStockReconciliation: results[6],
-      canReadQualityInspection: results[7],
+      canReadQualityInspection: results[7] || results[8] || results[9],
       canCreateQualityInspection: results[8],
+      canReadReject: results[10],
     );
-    if (!permissions.hasAnyAccess &&
-        (state.canUseWarehouse ||
-            state.canUseStock ||
-            state.canUseQualityControl)) {
-      return _WarehouseDoctypePermissions.legacyModuleAccess(
-        stockOnly: widget.stockOnly,
-        qualityOnly: widget.qualityOnly,
-      );
-    }
     return permissions;
   }
 }
@@ -183,6 +209,7 @@ class _WarehouseMainScreenState extends State<WarehouseMainScreen> {
 Widget _operationsTab(ValueChanged<int> _) => const WarehouseOperationsTab();
 Widget _inventoryTab(ValueChanged<int> _) => const WarehouseInventoryTab();
 Widget _qualityTab(ValueChanged<int> _) => const WarehouseQualityTab();
+Widget _rejectTab(ValueChanged<int> _) => const RejectTab();
 
 class _WarehouseDoctypePermissions {
   final bool canReadWarehouse;
@@ -194,6 +221,7 @@ class _WarehouseDoctypePermissions {
   final bool canCreateStockReconciliation;
   final bool canReadQualityInspection;
   final bool canCreateQualityInspection;
+  final bool canReadReject;
 
   const _WarehouseDoctypePermissions({
     required this.canReadWarehouse,
@@ -205,54 +233,8 @@ class _WarehouseDoctypePermissions {
     required this.canCreateStockReconciliation,
     required this.canReadQualityInspection,
     required this.canCreateQualityInspection,
+    required this.canReadReject,
   });
-
-  factory _WarehouseDoctypePermissions.fullAccess() {
-    return const _WarehouseDoctypePermissions(
-      canReadWarehouse: true,
-      canReadBin: true,
-      canReadStockLedger: true,
-      canReadStockEntry: true,
-      canCreateStockEntry: true,
-      canReadStockReconciliation: true,
-      canCreateStockReconciliation: true,
-      canReadQualityInspection: true,
-      canCreateQualityInspection: true,
-    );
-  }
-
-  factory _WarehouseDoctypePermissions.legacyModuleAccess({
-    required bool stockOnly,
-    required bool qualityOnly,
-  }) {
-    if (qualityOnly) {
-      return const _WarehouseDoctypePermissions(
-        canReadWarehouse: false,
-        canReadBin: false,
-        canReadStockLedger: false,
-        canReadStockEntry: false,
-        canCreateStockEntry: false,
-        canReadStockReconciliation: false,
-        canCreateStockReconciliation: false,
-        canReadQualityInspection: true,
-        canCreateQualityInspection: true,
-      );
-    }
-    if (stockOnly) {
-      return const _WarehouseDoctypePermissions(
-        canReadWarehouse: true,
-        canReadBin: true,
-        canReadStockLedger: true,
-        canReadStockEntry: false,
-        canCreateStockEntry: false,
-        canReadStockReconciliation: false,
-        canCreateStockReconciliation: false,
-        canReadQualityInspection: false,
-        canCreateQualityInspection: false,
-      );
-    }
-    return _WarehouseDoctypePermissions.fullAccess();
-  }
 
   bool get canReadStock => canReadBin || canReadStockLedger;
   bool get canUseOps =>
@@ -262,7 +244,10 @@ class _WarehouseDoctypePermissions {
       canCreateStockReconciliation;
   bool get canShowHome => canReadWarehouse || canReadStock || canUseOps;
   bool get hasAnyAccess =>
-      canShowHome || canReadQualityInspection || canCreateQualityInspection;
+      canShowHome ||
+      canReadQualityInspection ||
+      canCreateQualityInspection ||
+      canReadReject;
 }
 
 class _WarehouseMenuEntry {

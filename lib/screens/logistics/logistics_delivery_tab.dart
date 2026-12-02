@@ -7,12 +7,12 @@ import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
 import '../../models/delivery_note.dart';
-import '../../services/sales_visit_location_service.dart';
-import '../../state/app_state.dart';
+import '../../state/logistics/logistics_delivery_state.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/erp_doc_utils.dart';
 import '../../utils/erp_format.dart';
 import '../../widgets/erp/erp_empty_state.dart';
+import '../../utils/erp_error_message.dart';
 import 'logistics_widgets.dart';
 
 class LogisticsDeliveryTab extends StatefulWidget {
@@ -29,6 +29,7 @@ class _LogisticsDeliveryTabState extends State<LogisticsDeliveryTab> {
   _DeliveryScope _scope = _DeliveryScope.all;
   String? _busyId;
   String? _error;
+  bool _isOpeningDetail = false;
 
   @override
   void initState() {
@@ -43,13 +44,16 @@ class _LogisticsDeliveryTabState extends State<LogisticsDeliveryTab> {
     super.dispose();
   }
 
-  Future<void> _refresh() => context.read<AppState>().refreshDeliveryNotes();
+  Future<void> _refresh() =>
+      context.read<LogisticsDeliveryState>().refreshDeliveryNotes();
 
   void _searchChanged(String value) {
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 350), () {
       if (!mounted) return;
-      context.read<AppState>().setDeliveryNoteQuery(search: value);
+      context.read<LogisticsDeliveryState>().setDeliveryNoteQuery(
+        search: value,
+      );
     });
   }
 
@@ -143,7 +147,7 @@ class _LogisticsDeliveryTabState extends State<LogisticsDeliveryTab> {
       _error = null;
     });
     try {
-      await context.read<AppState>().uploadDeliveryNoteProof(
+      await context.read<LogisticsDeliveryState>().uploadDeliveryNoteProof(
         deliveryNoteId: row.id,
         filePath: photo.path,
       );
@@ -155,7 +159,9 @@ class _LogisticsDeliveryTabState extends State<LogisticsDeliveryTab> {
         ),
       );
     } catch (error) {
-      if (mounted) setState(() => _error = _friendlyError(error));
+      if (mounted) {
+        setState(() => _error = captureErpError(context, error));
+      }
     } finally {
       if (mounted) setState(() => _busyId = null);
     }
@@ -174,7 +180,7 @@ class _LogisticsDeliveryTabState extends State<LogisticsDeliveryTab> {
       _error = null;
     });
     try {
-      await context.read<AppState>().uploadDeliveryNoteProof(
+      await context.read<LogisticsDeliveryState>().uploadDeliveryNoteProof(
         deliveryNoteId: row.id,
         filePath: filePath,
       );
@@ -186,28 +192,36 @@ class _LogisticsDeliveryTabState extends State<LogisticsDeliveryTab> {
         ),
       );
     } catch (error) {
-      if (mounted) setState(() => _error = _friendlyError(error));
+      if (mounted) {
+        setState(() => _error = captureErpError(context, error));
+      }
     } finally {
       if (mounted) setState(() => _busyId = null);
       File(filePath).delete().ignore();
     }
   }
 
-  void _openDetail(DeliveryNote row) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => _LogisticsDeliveryDetailScreen(
-          row: row,
-          onUploadPhoto: _chooseProofPhoto,
-          onCaptureSignature: _captureCustomerSignature,
+  Future<void> _openDetail(DeliveryNote row) async {
+    if (_isOpeningDetail) return;
+    setState(() => _isOpeningDetail = true);
+    try {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => _LogisticsDeliveryDetailScreen(
+            row: row,
+            onUploadPhoto: _chooseProofPhoto,
+            onCaptureSignature: _captureCustomerSignature,
+          ),
         ),
-      ),
-    );
+      );
+    } finally {
+      if (mounted) setState(() => _isOpeningDetail = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final appState = context.watch<AppState>();
+    final appState = context.watch<LogisticsDeliveryState>();
     final rows = _filter(appState.deliveryNotes);
     final allRows = appState.deliveryNotes;
     final outstandingRows = allRows.where(_isOutstanding).toList();
@@ -223,115 +237,145 @@ class _LogisticsDeliveryTabState extends State<LogisticsDeliveryTab> {
 
     return RefreshIndicator(
       onRefresh: _refresh,
-      child: ListView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: logisticsPagePaddingOf(context),
-        children: [
-          LogisticsSectionHeader(
-            title: 'Delivery Monitoring',
-            subtitle: '$outstanding outstanding delivery perlu dicek',
-            icon: Icons.assignment_turned_in_rounded,
-          ),
-          const SizedBox(height: 14),
-          LogisticsMetricGrid(
-            footer: '${allRows.length} dokumen pengiriman dimuat',
-            items: [
-              LogisticsMetricItem(
-                label: 'Outstanding',
-                value: '$outstanding',
-                icon: Icons.pending_actions_rounded,
-                color: AppColors.warning,
+      child: NotificationListener<ScrollNotification>(
+        onNotification: (notification) {
+          if (notification.metrics.extentAfter > 320) return false;
+          context.read<LogisticsDeliveryState>().loadMoreDeliveryNotes();
+          return false;
+        },
+        child: CustomScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [
+            SliverPadding(
+              padding: logisticsPagePaddingOf(context).copyWith(bottom: 0),
+              sliver: SliverList.list(
+                children: [
+                  LogisticsSectionHeader(
+                    title: 'Delivery Monitoring',
+                    subtitle: '$outstanding outstanding delivery perlu dicek',
+                    icon: Icons.assignment_turned_in_rounded,
+                  ),
+                  const SizedBox(height: 14),
+                  LogisticsMetricGrid(
+                    footer: '${allRows.length} dokumen pengiriman dimuat',
+                    items: [
+                      LogisticsMetricItem(
+                        label: 'Outstanding',
+                        value: '$outstanding',
+                        icon: Icons.pending_actions_rounded,
+                        color: AppColors.warning,
+                      ),
+                      LogisticsMetricItem(
+                        label: 'Completed',
+                        value: '$completed',
+                        icon: Icons.task_alt_rounded,
+                        color: AppColors.success,
+                      ),
+                      LogisticsMetricItem(
+                        label: 'Draft',
+                        value: '$draft',
+                        icon: Icons.edit_note_rounded,
+                        color: AppColors.slate,
+                      ),
+                      LogisticsMetricItem(
+                        label: 'Nilai Outstanding',
+                        value: 'Rp ${formatErpCurrency(outstandingValue)}',
+                        icon: Icons.payments_outlined,
+                        color: AppColors.primary,
+                        compactValue: true,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  LogisticsSearchField(
+                    controller: _search,
+                    onChanged: _searchChanged,
+                    hintText: 'Cari Delivery Note atau customer',
+                  ),
+                  const SizedBox(height: 10),
+                  _DeliveryScopeSelector(
+                    selected: _scope,
+                    onChanged: (scope) => setState(() => _scope = scope),
+                  ),
+                  if (appState.isDeliveryNotesLoading) ...[
+                    const SizedBox(height: 10),
+                    const LinearProgressIndicator(),
+                  ],
+                  if (appState.deliveryNotesError != null) ...[
+                    const SizedBox(height: 10),
+                    LogisticsInfoPanel(
+                      message: _friendlyError(appState.deliveryNotesError!),
+                      icon: Icons.error_outline_rounded,
+                      color: AppColors.danger,
+                    ),
+                  ],
+                  if (_error != null) ...[
+                    const SizedBox(height: 10),
+                    LogisticsInfoPanel(
+                      message: _error!,
+                      icon: Icons.error_outline_rounded,
+                      color: AppColors.danger,
+                    ),
+                  ],
+                  logisticsSectionGap,
+                  LogisticsSectionHeader(
+                    title: 'Delivery Notes Mobile',
+                    subtitle: '${rows.length} dokumen ditampilkan',
+                    icon: Icons.description_outlined,
+                  ),
+                  const SizedBox(height: 12),
+                ],
               ),
-              LogisticsMetricItem(
-                label: 'Completed',
-                value: '$completed',
-                icon: Icons.task_alt_rounded,
-                color: AppColors.success,
-              ),
-              LogisticsMetricItem(
-                label: 'Draft',
-                value: '$draft',
-                icon: Icons.edit_note_rounded,
-                color: AppColors.slate,
-              ),
-              LogisticsMetricItem(
-                label: 'Nilai Outstanding',
-                value: 'Rp ${formatErpCurrency(outstandingValue)}',
-                icon: Icons.payments_outlined,
-                color: AppColors.primary,
-                compactValue: true,
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          LogisticsSearchField(
-            controller: _search,
-            onChanged: _searchChanged,
-            hintText: 'Cari Delivery Note atau customer',
-          ),
-          const SizedBox(height: 10),
-          _DeliveryScopeSelector(
-            selected: _scope,
-            onChanged: (scope) => setState(() => _scope = scope),
-          ),
-          if (appState.isDeliveryNotesLoading) ...[
-            const SizedBox(height: 10),
-            const LinearProgressIndicator(),
-          ],
-          if (appState.deliveryNotesError != null) ...[
-            const SizedBox(height: 10),
-            LogisticsInfoPanel(
-              message: _friendlyError(appState.deliveryNotesError!),
-              icon: Icons.error_outline_rounded,
-              color: AppColors.danger,
             ),
-          ],
-          if (_error != null) ...[
-            const SizedBox(height: 10),
-            LogisticsInfoPanel(
-              message: _error!,
-              icon: Icons.error_outline_rounded,
-              color: AppColors.danger,
-            ),
-          ],
-          logisticsSectionGap,
-          LogisticsSectionHeader(
-            title: 'Delivery Notes Mobile',
-            subtitle: '${rows.length} dokumen ditampilkan',
-            icon: Icons.description_outlined,
-          ),
-          const SizedBox(height: 12),
-          if (rows.isEmpty && !appState.isDeliveryNotesLoading)
-            const ErpEmptyState(
-              title: 'Delivery Note tidak ditemukan',
-              message: 'Ubah filter/pencarian atau tarik untuk refresh.',
-            )
-          else
-            ...rows.map(_deliveryCard),
-          if (appState.hasMoreDeliveryNotes ||
-              appState.isMoreDeliveryNotesLoading) ...[
-            const SizedBox(height: 8),
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                onPressed: appState.isMoreDeliveryNotesLoading
-                    ? null
-                    : () => context.read<AppState>().loadMoreDeliveryNotes(),
-                icon: appState.isMoreDeliveryNotesLoading
-                    ? const SizedBox.square(
-                        dimension: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.expand_more_rounded),
-                label: Text(
-                  appState.isMoreDeliveryNotesLoading
-                      ? 'Loading delivery...'
-                      : 'Load more delivery notes',
+            if (rows.isEmpty && !appState.isDeliveryNotesLoading)
+              SliverPadding(
+                padding: logisticsPagePaddingOf(context).copyWith(top: 0),
+                sliver: const SliverToBoxAdapter(
+                  child: ErpEmptyState(
+                    title: 'Delivery Note tidak ditemukan',
+                    message: 'Ubah filter/pencarian atau tarik untuk refresh.',
+                  ),
+                ),
+              )
+            else
+              SliverPadding(
+                padding: logisticsPagePaddingOf(context).copyWith(top: 0),
+                sliver: SliverList.builder(
+                  itemCount: rows.length,
+                  itemBuilder: (context, index) => _deliveryCard(rows[index]),
                 ),
               ),
-            ),
+            if (appState.hasMoreDeliveryNotes ||
+                appState.isMoreDeliveryNotesLoading)
+              SliverPadding(
+                padding: logisticsPagePaddingOf(context).copyWith(top: 8),
+                sliver: SliverToBoxAdapter(
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: appState.isMoreDeliveryNotesLoading
+                          ? null
+                          : () => context
+                                .read<LogisticsDeliveryState>()
+                                .loadMoreDeliveryNotes(),
+                      icon: appState.isMoreDeliveryNotesLoading
+                          ? const SizedBox.square(
+                              dimension: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.expand_more_rounded),
+                      label: Text(
+                        appState.isMoreDeliveryNotesLoading
+                            ? 'Loading delivery...'
+                            : 'Load more delivery notes',
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            const SliverToBoxAdapter(child: SizedBox(height: 84)),
           ],
-        ],
+        ),
       ),
     );
   }
@@ -346,7 +390,7 @@ class _LogisticsDeliveryTabState extends State<LogisticsDeliveryTab> {
         color: AppColors.white,
         borderRadius: BorderRadius.circular(22),
         child: InkWell(
-          onTap: () => _openDetail(row),
+          onTap: _isOpeningDetail ? null : () => unawaited(_openDetail(row)),
           borderRadius: BorderRadius.circular(22),
           child: Container(
             padding: const EdgeInsets.all(14),
@@ -469,9 +513,7 @@ class _LogisticsDeliveryDetailScreen extends StatefulWidget {
 class _LogisticsDeliveryDetailScreenState
     extends State<_LogisticsDeliveryDetailScreen> {
   var _busy = false;
-  var _trackingBusy = false;
   var _proofRefresh = 0;
-  String? _trackingError;
 
   Future<void> _run(Future<void> Function(DeliveryNote row) action) async {
     if (_busy) return;
@@ -484,95 +526,9 @@ class _LogisticsDeliveryDetailScreenState
     }
   }
 
-  Future<void> _startTracking() async {
-    if (_trackingBusy) return;
-    setState(() {
-      _trackingBusy = true;
-      _trackingError = null;
-    });
-    try {
-      final point = await context.read<AppState>().startDeliveryDriverTracking(
-        widget.row,
-      );
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Tracking driver dimulai. Akurasi ${point.accuracy.toStringAsFixed(0)} m.',
-          ),
-          backgroundColor: AppColors.success,
-        ),
-      );
-    } catch (error) {
-      if (mounted) setState(() => _trackingError = _friendlyError(error));
-    } finally {
-      if (mounted) setState(() => _trackingBusy = false);
-    }
-  }
-
-  Future<void> _updateLocation() async {
-    if (_trackingBusy) return;
-    setState(() {
-      _trackingBusy = true;
-      _trackingError = null;
-    });
-    try {
-      final point = await context.read<AppState>().recordDeliveryDriverLocation(
-        widget.row,
-      );
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Lokasi driver tersimpan. Akurasi ${point.accuracy.toStringAsFixed(0)} m.',
-          ),
-          backgroundColor: AppColors.success,
-        ),
-      );
-    } catch (error) {
-      if (mounted) setState(() => _trackingError = _friendlyError(error));
-    } finally {
-      if (mounted) setState(() => _trackingBusy = false);
-    }
-  }
-
-  Future<void> _stopTracking() async {
-    if (_trackingBusy) return;
-    setState(() {
-      _trackingBusy = true;
-      _trackingError = null;
-    });
-    try {
-      await context.read<AppState>().stopDeliveryDriverTracking();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Tracking driver dihentikan.'),
-          backgroundColor: AppColors.success,
-        ),
-      );
-    } catch (error) {
-      if (mounted) setState(() => _trackingError = _friendlyError(error));
-    } finally {
-      if (mounted) setState(() => _trackingBusy = false);
-    }
-  }
-
-  String _friendlyError(Object error) => error
-      .toString()
-      .replaceFirst(RegExp(r'^Exception:\s*'), '')
-      .replaceAll(RegExp(r'<[^>]*>'), ' ')
-      .replaceAll(RegExp(r'\s+'), ' ')
-      .trim();
-
   @override
   Widget build(BuildContext context) {
     final row = widget.row;
-    final appState = context.watch<AppState>();
-    final trackingThisNote = appState.activeDeliveryTrackingNote == row.id;
-    final latestPoint = appState.latestDeliveryTrackingNote == row.id
-        ? appState.latestDeliveryDriverLocation
-        : null;
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -720,16 +676,6 @@ class _LogisticsDeliveryDetailScreenState
               ],
             ),
             const SizedBox(height: 16),
-            _DriverTrackingCard(
-              active: trackingThisNote,
-              busy: _trackingBusy,
-              latestPoint: latestPoint,
-              error: _trackingError,
-              onStart: _startTracking,
-              onUpdate: _updateLocation,
-              onStop: _stopTracking,
-            ),
-            const SizedBox(height: 16),
             _DeliveryProofSection(
               key: ValueKey('${row.id}-$_proofRefresh'),
               deliveryNoteId: row.id,
@@ -741,195 +687,6 @@ class _LogisticsDeliveryDetailScreenState
       ),
     );
   }
-}
-
-class _DriverTrackingCard extends StatelessWidget {
-  final bool active;
-  final bool busy;
-  final VisitLocationPoint? latestPoint;
-  final String? error;
-  final VoidCallback onStart;
-  final VoidCallback onUpdate;
-  final VoidCallback onStop;
-
-  const _DriverTrackingCard({
-    required this.active,
-    required this.busy,
-    required this.latestPoint,
-    required this.error,
-    required this.onStart,
-    required this.onUpdate,
-    required this.onStop,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final point = latestPoint;
-    final capturedAt = point == null
-        ? '-'
-        : '${point.capturedAt.year.toString().padLeft(4, '0')}-'
-              '${point.capturedAt.month.toString().padLeft(2, '0')}-'
-              '${point.capturedAt.day.toString().padLeft(2, '0')} '
-              '${point.capturedAt.hour.toString().padLeft(2, '0')}:'
-              '${point.capturedAt.minute.toString().padLeft(2, '0')}';
-
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: AppColors.white,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: active
-              ? AppColors.primary.withValues(alpha: 0.22)
-              : AppColors.border,
-        ),
-        boxShadow: AppColors.cardShadow,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              CircleAvatar(
-                backgroundColor: AppColors.softGreen,
-                foregroundColor: AppColors.primary,
-                child: Icon(
-                  active
-                      ? Icons.location_searching_rounded
-                      : Icons.location_on_outlined,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'GPS Tracking Driver',
-                      style: TextStyle(
-                        color: AppColors.navy,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
-                    Text(
-                      active
-                          ? 'Aktif, lokasi dikirim tiap 5 menit'
-                          : 'Mulai tracking saat driver berangkat',
-                      style: const TextStyle(
-                        color: AppColors.slate,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              LogisticsStatusChip(
-                label: active ? 'Aktif' : 'Standby',
-                color: active ? AppColors.success : AppColors.slate,
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: AppColors.background,
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Column(
-              children: [
-                _trackingRow('Update terakhir', capturedAt),
-                const SizedBox(height: 8),
-                _trackingRow(
-                  'Koordinat',
-                  point == null
-                      ? '-'
-                      : '${point.latitude.toStringAsFixed(6)}, ${point.longitude.toStringAsFixed(6)}',
-                ),
-                const SizedBox(height: 8),
-                _trackingRow(
-                  'Akurasi',
-                  point == null
-                      ? '-'
-                      : '${point.accuracy.toStringAsFixed(0)} m',
-                ),
-              ],
-            ),
-          ),
-          if (error?.isNotEmpty == true) ...[
-            const SizedBox(height: 10),
-            Text(
-              error!,
-              style: const TextStyle(
-                color: AppColors.danger,
-                fontSize: 11,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-          ],
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: FilledButton.icon(
-                  onPressed: busy ? null : (active ? onStop : onStart),
-                  icon: busy
-                      ? const SizedBox.square(
-                          dimension: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : Icon(
-                          active
-                              ? Icons.stop_rounded
-                              : Icons.play_arrow_rounded,
-                        ),
-                  label: Text(active ? 'Stop' : 'Mulai'),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: busy ? null : onUpdate,
-                  icon: const Icon(Icons.my_location_rounded),
-                  label: const Text('Update'),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  static Widget _trackingRow(String label, String value) => Row(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      SizedBox(
-        width: 105,
-        child: Text(
-          label,
-          style: const TextStyle(
-            color: AppColors.slate,
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-      ),
-      Expanded(
-        child: Text(
-          value,
-          textAlign: TextAlign.right,
-          style: const TextStyle(
-            color: AppColors.navy,
-            fontSize: 11,
-            fontWeight: FontWeight.w900,
-          ),
-        ),
-      ),
-    ],
-  );
 }
 
 class _DetailMetricPill extends StatelessWidget {
@@ -997,7 +754,7 @@ class _DeliverySignatureDocumentScreenState
   @override
   void initState() {
     super.initState();
-    _future = context.read<AppState>().loadDeliveryNoteDetail(
+    _future = context.read<LogisticsDeliveryState>().loadDeliveryNoteDetail(
       widget.initialRow.id,
     );
   }
@@ -1799,7 +1556,7 @@ class _DeliveryItemsSectionState extends State<_DeliveryItemsSection> {
   @override
   void initState() {
     super.initState();
-    _future = context.read<AppState>().loadDeliveryNoteDetail(
+    _future = context.read<LogisticsDeliveryState>().loadDeliveryNoteDetail(
       widget.initialRow.id,
     );
   }
@@ -1888,7 +1645,7 @@ class _DeliveryProofSectionState extends State<_DeliveryProofSection> {
   }
 
   Future<List<Map<String, dynamic>>> _loadProofs() {
-    return context.read<AppState>().fetchDocumentAttachments(
+    return context.read<LogisticsDeliveryState>().fetchDocumentAttachments(
       doctype: 'Delivery Note',
       documentName: widget.deliveryNoteId,
     );
@@ -2037,10 +1794,12 @@ class _ProofStatusChipState extends State<_ProofStatusChip> {
   }
 
   Future<int> _loadCount() async {
-    final files = await context.read<AppState>().fetchDocumentAttachments(
-      doctype: 'Delivery Note',
-      documentName: widget.deliveryNoteId,
-    );
+    final files = await context
+        .read<LogisticsDeliveryState>()
+        .fetchDocumentAttachments(
+          doctype: 'Delivery Note',
+          documentName: widget.deliveryNoteId,
+        );
     return files.length;
   }
 
@@ -2183,7 +1942,7 @@ class _ProofFileTile extends StatelessWidget {
   }
 
   static String _absoluteUrl(BuildContext context, String url) {
-    final appState = context.read<AppState>();
+    final appState = context.read<LogisticsDeliveryState>();
     return Uri.parse(appState.frappeService.baseUrl).resolve(url).toString();
   }
 }

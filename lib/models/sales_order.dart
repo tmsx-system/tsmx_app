@@ -4,25 +4,38 @@ import '../utils/num_parse.dart';
 export '../utils/frappe_status.dart'
     show SalesOrderStatusKey, parseSalesOrderStatus;
 
+String _plainText(Object? value) {
+  final text = value?.toString() ?? '';
+  return text
+      .replaceAll(RegExp(r'<[^>]*>'), ' ')
+      .replaceAll('&nbsp;', ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+}
+
 class SalesOrderItem {
   final String itemCode;
   final String itemName;
   final int qty;
   final double rate;
+  final double priceListRate;
   final double discountAmount;
   final String warehouse;
   final String costCenter;
   final String deliveryDate;
+  final String description;
 
   SalesOrderItem({
     required this.itemCode,
     required this.itemName,
     required this.qty,
     required this.rate,
+    this.priceListRate = 0,
     this.discountAmount = 0,
     this.warehouse = '',
     this.costCenter = '',
     this.deliveryDate = '',
+    this.description = '',
   });
 
   factory SalesOrderItem.fromJson(Map<String, dynamic> json) {
@@ -35,10 +48,12 @@ class SalesOrderItem {
           'Unknown Item',
       qty: NumParse.asInt(json['qty'] ?? json['stock_qty']),
       rate: NumParse.asDouble(json['rate'] ?? json['net_rate']),
+      priceListRate: NumParse.asDouble(json['price_list_rate']),
       discountAmount: NumParse.asDouble(json['discount_amount']),
       warehouse: json['warehouse']?.toString() ?? '',
       costCenter: json['cost_center']?.toString() ?? '',
       deliveryDate: json['delivery_date']?.toString() ?? '',
+      description: _plainText(json['description']),
     );
   }
 }
@@ -55,6 +70,7 @@ class SalesOrder {
   final double perDelivered;
   final double perBilled;
   final String date;
+  final String modified;
   final String deliveryDate;
   final String salesPerson;
   final String currency;
@@ -62,6 +78,8 @@ class SalesOrder {
   final String priceListCurrency;
   final String costCenter;
   final String noted;
+  final String poNo;
+  final String warehouseStatus;
   final bool ignorePricingRule;
   final int itemsCount;
   final List<SalesOrderItem> items;
@@ -78,6 +96,7 @@ class SalesOrder {
     this.perDelivered = 0,
     this.perBilled = 0,
     required this.date,
+    this.modified = '',
     this.deliveryDate = '',
     this.salesPerson = '',
     this.currency = '',
@@ -85,6 +104,8 @@ class SalesOrder {
     this.priceListCurrency = '',
     this.costCenter = '',
     this.noted = '',
+    this.poNo = '',
+    this.warehouseStatus = '',
     this.ignorePricingRule = false,
     required this.itemsCount,
     this.items = const [],
@@ -152,6 +173,7 @@ class SalesOrder {
       perDelivered: NumParse.asDouble(json['per_delivered']),
       perBilled: NumParse.asDouble(json['per_billed']),
       date: date,
+      modified: json['modified']?.toString() ?? '',
       deliveryDate: json['delivery_date']?.toString() ?? '',
       salesPerson: salesPerson,
       currency: json['currency']?.toString() ?? '',
@@ -159,6 +181,8 @@ class SalesOrder {
       priceListCurrency: json['price_list_currency']?.toString() ?? '',
       costCenter: json['cost_center']?.toString() ?? '',
       noted: json['noted']?.toString() ?? '',
+      poNo: json['po_no']?.toString().trim() ?? '',
+      warehouseStatus: json['custom_status_warehouse']?.toString().trim() ?? '',
       ignorePricingRule:
           json['ignore_pricing_rule'] == 1 ||
           json['ignore_pricing_rule'] == true,
@@ -179,6 +203,7 @@ class SalesOrder {
     double? perDelivered,
     double? perBilled,
     String? date,
+    String? modified,
     String? deliveryDate,
     String? salesPerson,
     String? currency,
@@ -186,6 +211,8 @@ class SalesOrder {
     String? priceListCurrency,
     String? costCenter,
     String? noted,
+    String? poNo,
+    String? warehouseStatus,
     bool? ignorePricingRule,
     int? itemsCount,
     List<SalesOrderItem>? items,
@@ -202,6 +229,7 @@ class SalesOrder {
       perDelivered: perDelivered ?? this.perDelivered,
       perBilled: perBilled ?? this.perBilled,
       date: date ?? this.date,
+      modified: modified ?? this.modified,
       deliveryDate: deliveryDate ?? this.deliveryDate,
       salesPerson: salesPerson ?? this.salesPerson,
       currency: currency ?? this.currency,
@@ -209,6 +237,8 @@ class SalesOrder {
       priceListCurrency: priceListCurrency ?? this.priceListCurrency,
       costCenter: costCenter ?? this.costCenter,
       noted: noted ?? this.noted,
+      poNo: poNo ?? this.poNo,
+      warehouseStatus: warehouseStatus ?? this.warehouseStatus,
       ignorePricingRule: ignorePricingRule ?? this.ignorePricingRule,
       itemsCount: itemsCount ?? this.itemsCount,
       items: items ?? this.items,

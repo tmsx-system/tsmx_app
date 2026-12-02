@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../models/inventory_item.dart';
-import '../../../state/app_state.dart';
+import '../../../state/warehouse/warehouse_stock_state.dart';
 import '../../../theme/app_colors.dart';
 import '../shared/warehouse_widgets.dart';
 
@@ -13,7 +13,7 @@ class WarehouseOverviewTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = context.watch<AppState>();
+    final state = context.watch<WarehouseStockState>();
     final lowStock = state.inventory
         .where((item) => item.status != StockStatus.inStock)
         .length;
@@ -51,47 +51,6 @@ class WarehouseOverviewTab extends StatelessWidget {
                   value: '$lowStock',
                   icon: Icons.warning_amber_rounded,
                   color: lowStock > 0 ? warehouseOrange : warehouseGreen,
-                ),
-              ),
-            ],
-          ),
-          warehouseSectionGap,
-          const Text(
-            'Menu Gudang',
-            style: TextStyle(
-              color: AppColors.navy,
-              fontSize: 16,
-              fontWeight: FontWeight.w900,
-            ),
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: WarehouseActionGridCard(
-                  title: 'Operasi',
-                  subtitle: 'Transfer dan stock opname',
-                  icon: Icons.swap_horiz_rounded,
-                  color: warehouseOrange,
-                  onTap: () => onMenuSelected(1),
-                ),
-              ),
-              Expanded(
-                child: WarehouseActionGridCard(
-                  title: 'Stok',
-                  subtitle: 'Realtime, valuasi, aging',
-                  icon: Icons.inventory_2_rounded,
-                  color: warehouseGreen,
-                  onTap: () => onMenuSelected(2),
-                ),
-              ),
-              Expanded(
-                child: WarehouseActionGridCard(
-                  title: 'QC',
-                  subtitle: 'Inspection dan approval',
-                  icon: Icons.fact_check_rounded,
-                  color: warehouseBlue,
-                  onTap: () => onMenuSelected(3),
                 ),
               ),
             ],

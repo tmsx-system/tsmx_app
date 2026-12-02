@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-/// Canonical mobile module keys — must stay in sync with `tmsx_mobile` backend.
 class MobileModule {
   MobileModule._();
 
@@ -9,6 +8,7 @@ class MobileModule {
   static const spg = 'spg';
   static const collection = 'collection';
   static const purchase = 'purchase';
+  static const pos = 'pos';
   static const stock = 'stock';
   static const warehouse = 'warehouse';
   static const qualityControl = 'quality_control';
@@ -17,6 +17,7 @@ class MobileModule {
   static const finance = 'finance';
   static const accounting = 'accounting';
   static const plantation = 'plantation';
+  static const consignment = 'consignment';
 
   static const all = [
     dashboard,
@@ -24,6 +25,8 @@ class MobileModule {
     spg,
     collection,
     purchase,
+    pos,
+    consignment,
     stock,
     warehouse,
     qualityControl,
@@ -40,6 +43,8 @@ class MobileModule {
     spg,
     collection,
     purchase,
+    pos,
+    consignment,
     stock,
     warehouse,
     qualityControl,
@@ -52,7 +57,6 @@ class MobileModule {
   static const planned = [plantation];
 }
 
-/// Canonical mobile role profile names shown in the app.
 class MobileRole {
   MobileRole._();
 
@@ -75,12 +79,11 @@ class MobileRole {
   static const director = 'Director';
   static const unassigned = 'Unassigned';
 
-  static const fullAccessRoles = {
-    administrator,
-    companyAdministrator,
-    developer,
-    director,
-  };
+  static const fullAccessRoles = {administrator};
+
+  /// Temporary: Finance, Accounting, and Logistics app modules are
+  /// admin/developer only.
+  static const financeAccountingRoles = {administrator, developer};
 }
 
 class MobileModuleMeta {
@@ -115,7 +118,16 @@ class MobileModuleGroupMeta {
   });
 }
 
-/// Single source of truth for role aliases, default modules, and module metadata.
+class MobileModuleAccessRule {
+  final String module;
+  final List<String> readDoctypes;
+
+  const MobileModuleAccessRule({
+    required this.module,
+    required this.readDoctypes,
+  });
+}
+
 class MobileRoleRegistry {
   MobileRoleRegistry._();
 
@@ -138,7 +150,7 @@ class MobileRoleRegistry {
       defaultLabel: 'Beranda',
       defaultSubtitle: 'Ringkasan operasional',
       icon: Icons.dashboard_rounded,
-      menuOrder: 10,
+      menuOrder: 1,
     ),
     MobileModule.sales: MobileModuleMeta(
       key: MobileModule.sales,
@@ -146,7 +158,7 @@ class MobileRoleRegistry {
       defaultLabel: 'Penjualan',
       defaultSubtitle: 'Order, customer, stock, visit',
       icon: Icons.point_of_sale_rounded,
-      menuOrder: 20,
+      menuOrder: 2,
     ),
     MobileModule.collection: MobileModuleMeta(
       key: MobileModule.collection,
@@ -154,15 +166,15 @@ class MobileRoleRegistry {
       defaultLabel: 'Collection',
       defaultSubtitle: 'AR aging, invoice, dan janji bayar',
       icon: Icons.account_balance_wallet_rounded,
-      menuOrder: 23,
+      menuOrder: 5,
     ),
     MobileModule.spg: MobileModuleMeta(
       key: MobileModule.spg,
       groupKey: 'sales',
-      defaultLabel: 'SPG',
-      defaultSubtitle: 'Check-in, report foto, dan selling',
+      defaultLabel: 'SPG & SPM',
+      defaultSubtitle: 'Visit, report foto, dan selling',
       icon: Icons.storefront_rounded,
-      menuOrder: 25,
+      menuOrder: 4,
     ),
     MobileModule.purchase: MobileModuleMeta(
       key: MobileModule.purchase,
@@ -170,7 +182,23 @@ class MobileRoleRegistry {
       defaultLabel: 'Pembelian',
       defaultSubtitle: 'PO, receipt, invoice, material request',
       icon: Icons.shopping_bag_rounded,
-      menuOrder: 30,
+      menuOrder: 3,
+    ),
+    MobileModule.pos: MobileModuleMeta(
+      key: MobileModule.pos,
+      groupKey: 'sales',
+      defaultLabel: 'POS',
+      defaultSubtitle: 'Dashboard, profile, opening, invoice, closing',
+      icon: Icons.receipt_long_rounded,
+      menuOrder: 3,
+    ),
+    MobileModule.consignment: MobileModuleMeta(
+      key: MobileModule.consignment,
+      groupKey: 'sales',
+      defaultLabel: 'Consignment',
+      defaultSubtitle: 'SO, POS Invoice, Material Transfer consignment',
+      icon: Icons.handshake_rounded,
+      menuOrder: 4,
     ),
     MobileModule.stock: MobileModuleMeta(
       key: MobileModule.stock,
@@ -178,7 +206,7 @@ class MobileRoleRegistry {
       defaultLabel: 'Stok',
       defaultSubtitle: 'Cek stok, alert, dan detail item',
       icon: Icons.inventory_2_rounded,
-      menuOrder: 40,
+      menuOrder: 7,
     ),
     MobileModule.warehouse: MobileModuleMeta(
       key: MobileModule.warehouse,
@@ -186,13 +214,13 @@ class MobileRoleRegistry {
       defaultLabel: 'Gudang',
       defaultSubtitle: 'Operasi, transfer, QC gudang',
       icon: Icons.warehouse_rounded,
-      menuOrder: 45,
+      menuOrder: 6,
     ),
     MobileModule.qualityControl: MobileModuleMeta(
       key: MobileModule.qualityControl,
       groupKey: 'warehouse',
       defaultLabel: 'Quality Control',
-      defaultSubtitle: 'Incoming, production, reject, approval QC',
+      defaultSubtitle: 'QC gudang dan ripening',
       icon: Icons.fact_check_rounded,
       menuOrder: 46,
     ),
@@ -200,7 +228,7 @@ class MobileRoleRegistry {
       key: MobileModule.logistics,
       groupKey: 'logistics',
       defaultLabel: 'Logistik',
-      defaultSubtitle: 'Delivery, armada, tracking',
+      defaultSubtitle: 'Delivery, trip, armada',
       icon: Icons.local_shipping_rounded,
       menuOrder: 50,
     ),
@@ -239,7 +267,92 @@ class MobileRoleRegistry {
     ),
   };
 
-  /// Frappe role aliases → canonical mobile role. More specific entries first.
+  static const permissionModuleRules = [
+    MobileModuleAccessRule(
+      module: MobileModule.sales,
+      readDoctypes: [
+        'Sales Order',
+        'Delivery Note',
+        'Sales Invoice',
+        'Customer',
+        'Sales Visit',
+        'Tukar Guling',
+      ],
+    ),
+    MobileModuleAccessRule(
+      module: MobileModule.collection,
+      readDoctypes: ['Sales Invoice', 'Payment Entry'],
+    ),
+    MobileModuleAccessRule(
+      module: MobileModule.spg,
+      readDoctypes: [
+        'SPG Visit',
+        'SPG Daily Activity',
+        'SPG Daily Report',
+        'Tukar Guling',
+      ],
+    ),
+    MobileModuleAccessRule(
+      module: MobileModule.purchase,
+      readDoctypes: [
+        'Material Request',
+        'Purchase Order',
+        'Purchase Receipt',
+        'Purchase Invoice',
+      ],
+    ),
+    MobileModuleAccessRule(
+      module: MobileModule.pos,
+      readDoctypes: [
+        'POS Profile',
+        'POS Opening Entry',
+        'POS Invoice',
+        'POS Closing Entry',
+      ],
+    ),
+    MobileModuleAccessRule(
+      module: MobileModule.consignment,
+      readDoctypes: [
+        'Consigment',
+        'Consignment',
+        'Sales Order',
+        'POS Invoice',
+        'Stock Entry',
+      ],
+    ),
+    MobileModuleAccessRule(
+      module: MobileModule.stock,
+      readDoctypes: ['Bin', 'Stock Ledger Entry'],
+    ),
+    MobileModuleAccessRule(
+      module: MobileModule.warehouse,
+      readDoctypes: [
+        'Stock Entry',
+        'Stock Reconciliation',
+        'Stock Opname',
+        'Reject',
+      ],
+    ),
+    MobileModuleAccessRule(
+      module: MobileModule.qualityControl,
+      readDoctypes: ['Ripening Monitoring', 'Quality Inspection'],
+    ),
+    MobileModuleAccessRule(
+      module: MobileModule.logistics,
+      readDoctypes: [
+        'Delivery Note',
+        'Delivery Trip',
+        'Driver',
+        'Vehicle',
+        'Delivery Return',
+      ],
+    ),
+    MobileModuleAccessRule(
+      module: MobileModule.approvals,
+      readDoctypes: ['ToDo'],
+    ),
+  ];
+
   static const _frappeRoleAliases = <String, String>{
     'developer': MobileRole.developer,
     'system manager': MobileRole.administrator,
@@ -250,12 +363,17 @@ class MobileRoleRegistry {
     'executive': MobileRole.director,
     'sales admin': MobileRole.salesManager,
     'sales manager': MobileRole.salesManager,
+    'manager operational': MobileRole.salesManager,
+    'operational manager': MobileRole.salesManager,
+    'admin warehouse': MobileRole.warehouse,
     'sales user': MobileRole.sales,
     'selling user': MobileRole.sales,
     'sales': MobileRole.sales,
     'spg': MobileRole.spg,
+    'spm': MobileRole.spg,
     'sales promotion': MobileRole.spg,
     'sales promotion girl': MobileRole.spg,
+    'sales promotion man': MobileRole.spg,
     'collection admin': MobileRole.collection,
     'collection user': MobileRole.collection,
     'collection manager': MobileRole.collection,
@@ -323,99 +441,26 @@ class MobileRoleRegistry {
     MobileRole.driver,
   ];
 
-  static const _roleModules = {
-    MobileRole.administrator: {
-      MobileModule.dashboard,
-      MobileModule.sales,
-      MobileModule.spg,
-      MobileModule.collection,
-      MobileModule.purchase,
-      MobileModule.stock,
-      MobileModule.warehouse,
-      MobileModule.qualityControl,
-      MobileModule.logistics,
-      MobileModule.approvals,
-      MobileModule.finance,
-      MobileModule.accounting,
-      MobileModule.plantation,
-    },
-    MobileRole.developer: {
-      MobileModule.dashboard,
-      MobileModule.sales,
-      MobileModule.spg,
-      MobileModule.collection,
-      MobileModule.purchase,
-      MobileModule.stock,
-      MobileModule.warehouse,
-      MobileModule.qualityControl,
-      MobileModule.logistics,
-      MobileModule.approvals,
-      MobileModule.finance,
-      MobileModule.accounting,
-      MobileModule.plantation,
-    },
-    MobileRole.companyAdministrator: {
-      MobileModule.dashboard,
-      MobileModule.sales,
-      MobileModule.spg,
-      MobileModule.collection,
-      MobileModule.purchase,
-      MobileModule.stock,
-      MobileModule.warehouse,
-      MobileModule.qualityControl,
-      MobileModule.logistics,
-      MobileModule.approvals,
-    },
-    MobileRole.director: {
-      MobileModule.dashboard,
-      MobileModule.sales,
-      MobileModule.spg,
-      MobileModule.collection,
-      MobileModule.purchase,
-      MobileModule.stock,
-      MobileModule.warehouse,
-      MobileModule.logistics,
-      MobileModule.approvals,
-    },
-    MobileRole.salesManager: {
-      MobileModule.dashboard,
-      MobileModule.sales,
-      MobileModule.approvals,
-    },
-    MobileRole.sales: {MobileModule.dashboard, MobileModule.sales},
-    MobileRole.spg: {MobileModule.dashboard, MobileModule.spg},
-    MobileRole.collection: {MobileModule.dashboard, MobileModule.collection},
-    MobileRole.purchaseManager: {
-      MobileModule.dashboard,
-      MobileModule.purchase,
-      MobileModule.approvals,
-    },
-    MobileRole.purchase: {MobileModule.dashboard, MobileModule.purchase},
-    MobileRole.warehouse: {
-      MobileModule.dashboard,
-      MobileModule.stock,
-      MobileModule.warehouse,
-    },
-    MobileRole.qualityControl: {
-      MobileModule.dashboard,
-      MobileModule.stock,
-      MobileModule.warehouse,
-      MobileModule.qualityControl,
-    },
-    MobileRole.logistics: {
-      MobileModule.dashboard,
-      MobileModule.stock,
-      MobileModule.logistics,
-    },
-    MobileRole.driver: {MobileModule.dashboard, MobileModule.logistics},
-    MobileRole.finance: {MobileModule.dashboard, MobileModule.finance},
-    MobileRole.accounting: {MobileModule.dashboard, MobileModule.accounting},
-    MobileRole.plantationSupervisor: {
-      MobileModule.dashboard,
-      MobileModule.plantation,
-    },
-    MobileRole.unassigned: {MobileModule.dashboard},
-  };
+  static const knownRoles = [
+    MobileRole.administrator,
+    MobileRole.companyAdministrator,
+    MobileRole.developer,
+    MobileRole.sales,
+    MobileRole.salesManager,
+    MobileRole.spg,
+    MobileRole.collection,
+    MobileRole.warehouse,
+    MobileRole.qualityControl,
+    MobileRole.purchase,
+    MobileRole.purchaseManager,
+    MobileRole.logistics,
+    MobileRole.driver,
+    MobileRole.finance,
+    MobileRole.accounting,
+    MobileRole.plantationSupervisor,
+    MobileRole.director,
+    MobileRole.unassigned,
+  ];
 
   static String normalizeRoleProfile(String roleProfile) {
     final normalized = roleProfile.trim();
@@ -429,7 +474,7 @@ class MobileRoleRegistry {
     final aliasMatch = _frappeRoleAliases[lower];
     if (aliasMatch != null) return aliasMatch;
 
-    for (final role in _roleModules.keys) {
+    for (final role in knownRoles) {
       if (role.toLowerCase() == lower) return role;
     }
 
@@ -450,15 +495,51 @@ class MobileRoleRegistry {
     return MobileRole.unassigned;
   }
 
-  static Set<String> modulesForRole(String role) {
-    final normalized = normalizeRoleProfile(role);
-    return Set<String>.from(
-      _roleModules[normalized] ?? _roleModules[MobileRole.unassigned]!,
-    );
+  static Set<String> gateDoctypes() {
+    final doctypes = <String>{};
+    for (final rule in permissionModuleRules) {
+      for (final doctype in rule.readDoctypes) {
+        final trimmed = doctype.trim();
+        if (trimmed.isNotEmpty) doctypes.add(trimmed);
+      }
+    }
+    return doctypes;
+  }
+
+  static Set<String> modulesForReadableDoctypes(Iterable<String> readable) {
+    final readableSet = {
+      for (final doctype in readable)
+        if (doctype.trim().isNotEmpty) doctype.trim(),
+    };
+    final enabled = <String>{MobileModule.dashboard};
+    for (final rule in permissionModuleRules) {
+      final granted = rule.readDoctypes.any(readableSet.contains);
+      if (granted) enabled.add(rule.module);
+    }
+    // Stock and QC stay inside Warehouse; dashboard only shows Gudang.
+    if (enabled.contains(MobileModule.stock) ||
+        enabled.contains(MobileModule.qualityControl)) {
+      enabled.add(MobileModule.warehouse);
+    }
+    return enabled;
+  }
+
+  static Set<String> fullAccessModules() {
+    return {
+      MobileModule.dashboard,
+      ...MobileModule.implemented,
+      ...MobileModule.planned,
+    };
   }
 
   static bool isFullAccessRole(String role) {
     return MobileRole.fullAccessRoles.contains(normalizeRoleProfile(role));
+  }
+
+  static bool canUseFinanceAccounting(String role) {
+    return MobileRole.financeAccountingRoles.contains(
+      normalizeRoleProfile(role),
+    );
   }
 
   static MobileModuleMeta? metaFor(String module) {

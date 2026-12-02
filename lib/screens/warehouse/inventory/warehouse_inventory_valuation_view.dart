@@ -2,10 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../models/inventory_item.dart';
-import '../../../state/app_state.dart';
+import '../../../state/warehouse/warehouse_valuation_state.dart';
 import '../../../theme/app_colors.dart';
 import '../../../utils/erp_format.dart';
 import '../../../widgets/erp/erp_empty_state.dart';
+import '../../../utils/erp_error_message.dart';
 import '../shared/warehouse_widgets.dart';
 
 enum _ValuationSort { highestValue, lowestValue, highestQty, itemName }
@@ -19,18 +20,29 @@ class WarehouseInventoryValuationView extends StatefulWidget {
 }
 
 class _WarehouseInventoryValuationViewState
-    extends State<WarehouseInventoryValuationView> {
+    extends State<WarehouseInventoryValuationView>
+    with AutomaticKeepAliveClientMixin {
+  static const int _visiblePageSize = 50;
+
   final _search = TextEditingController();
   String? _warehouse;
   _ValuationSort _sort = _ValuationSort.highestValue;
+  int _visibleLimit = _visiblePageSize;
   bool _loading = false;
   String? _error;
 
   @override
+  bool get wantKeepAlive => true;
+
+  @override
   void initState() {
     super.initState();
-    _search.addListener(() => setState(() {}));
-    WidgetsBinding.instance.addPostFrameCallback((_) => _refresh());
+    _search.addListener(() {
+      setState(() => _visibleLimit = _visiblePageSize);
+    });
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _refresh(forceRefresh: false),
+    );
   }
 
   @override
@@ -39,15 +51,22 @@ class _WarehouseInventoryValuationViewState
     super.dispose();
   }
 
-  Future<void> _refresh() async {
+  Future<void> _refresh({bool forceRefresh = true}) async {
+    if (!forceRefresh &&
+        context.read<WarehouseValuationState>().inventory.isNotEmpty) {
+      return;
+    }
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      await context.read<AppState>().refreshInventory();
+      await context.read<WarehouseValuationState>().refreshInventory(
+        forceRefresh: forceRefresh,
+      );
     } catch (error) {
-      _error = _friendlyError(error);
+      if (!mounted) return;
+      _error = captureErpError(context, error);
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -55,57 +74,97 @@ class _WarehouseInventoryValuationViewState
 
   @override
   Widget build(BuildContext context) {
-    final state = context.watch<AppState>();
+    super.build(context);
+    final state = context.watch<WarehouseValuationState>();
     final rows = _filteredRows(state.inventory);
+    final visibleRows = rows.take(_visibleLimit).toList();
     final warehouses =
         state.warehouses
             .where((row) => !row.isGroup && row.isDisabled != true)
             .toList()
           ..sort((a, b) => a.name.compareTo(b.name));
 
-    return RefreshIndicator(
-      onRefresh: _refresh,
-      child: ListView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: warehousePagePaddingOf(context),
-        children: [
-          WarehouseSearchField(
-            controller: _search,
-            hintText: 'Cari item atau kode',
-          ),
-          const SizedBox(height: 10),
-          _buildFilterBar(warehouses.map((row) => row.name).toList()),
-          if (_loading) ...[
-            const SizedBox(height: 12),
-            const LinearProgressIndicator(),
-          ],
-          if (_error != null) ...[
-            const SizedBox(height: 12),
-            Text(
-              _error!,
-              style: const TextStyle(
-                color: AppColors.danger,
-                fontWeight: FontWeight.w800,
+    return NotificationListener<ScrollNotification>(
+      onNotification: (notification) {
+        if (notification.metrics.extentAfter <= 280 &&
+            _visibleLimit < rows.length) {
+          setState(() {
+            _visibleLimit = (_visibleLimit + _visiblePageSize).clamp(
+              0,
+              rows.length,
+            );
+          });
+        }
+        return false;
+      },
+      child: RefreshIndicator(
+        onRefresh: _refresh,
+        child: CustomScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [
+            SliverPadding(
+              padding: warehousePagePaddingOf(context).copyWith(bottom: 0),
+              sliver: SliverList.list(
+                children: [
+                  WarehouseSearchField(
+                    controller: _search,
+                    hintText: 'Cari item atau kode',
+                  ),
+                  const SizedBox(height: 10),
+                  _buildFilterBar(warehouses.map((row) => row.name).toList()),
+                  if (_loading) ...[
+                    const SizedBox(height: 12),
+                    const LinearProgressIndicator(),
+                  ],
+                  if (_error != null) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      _error!,
+                      style: const TextStyle(
+                        color: AppColors.danger,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
+                  warehouseSectionGap,
+                  WarehouseSectionHeader(
+                    title: 'Nilai per Item',
+                    subtitle: _rowsSubtitle(visibleRows.length, rows.length),
+                    icon: Icons.list_alt_rounded,
+                  ),
+                  const SizedBox(height: 12),
+                ],
               ),
             ),
+            if (rows.isEmpty && !_loading)
+              SliverPadding(
+                padding: warehousePagePaddingOf(context).copyWith(top: 0),
+                sliver: const SliverToBoxAdapter(
+                  child: ErpEmptyState(
+                    title: 'Data valuasi tidak ditemukan',
+                    message: 'Ubah filter atau tarik ke bawah untuk refresh.',
+                  ),
+                ),
+              )
+            else
+              SliverPadding(
+                padding: warehousePagePaddingOf(context).copyWith(top: 0),
+                sliver: SliverList.builder(
+                  itemCount: visibleRows.length,
+                  itemBuilder: (context, index) =>
+                      _valuationCard(visibleRows[index]),
+                ),
+              ),
+            const SliverToBoxAdapter(child: SizedBox(height: 84)),
           ],
-          warehouseSectionGap,
-          WarehouseSectionHeader(
-            title: 'Nilai per Item',
-            subtitle: '${rows.length} baris stok ditampilkan',
-            icon: Icons.list_alt_rounded,
-          ),
-          const SizedBox(height: 12),
-          if (rows.isEmpty && !_loading)
-            const ErpEmptyState(
-              title: 'Data valuasi tidak ditemukan',
-              message: 'Ubah filter atau tarik ke bawah untuk refresh.',
-            )
-          else
-            ...rows.map(_valuationCard),
-        ],
+        ),
       ),
     );
+  }
+
+  String _rowsSubtitle(int visible, int total) {
+    if (visible >= total) return '$total baris stok ditampilkan';
+    return '$visible dari $total baris stok ditampilkan';
   }
 
   List<InventoryItem> _filteredRows(List<InventoryItem> inventory) {
@@ -219,6 +278,7 @@ class _WarehouseInventoryValuationViewState
     setState(() {
       _warehouse = result.warehouse;
       _sort = result.sort;
+      _visibleLimit = _visiblePageSize;
     });
   }
 
@@ -327,13 +387,6 @@ class _WarehouseInventoryValuationViewState
       ],
     ),
   );
-
-  String _friendlyError(Object error) => error
-      .toString()
-      .replaceFirst(RegExp(r'^Exception:\s*'), '')
-      .replaceAll(RegExp(r'<[^>]*>'), ' ')
-      .replaceAll(RegExp(r'\s+'), ' ')
-      .trim();
 }
 
 class _ValuationFilterValue {
@@ -500,7 +553,7 @@ class _ValuationFilterSheetState extends State<_ValuationFilterSheet> {
                         borderRadius: BorderRadius.circular(14),
                       ),
                     ),
-                    child: const Text('Reset'),
+                    child: const Text('Atur ulang'),
                   ),
                 ),
                 const SizedBox(width: 10),

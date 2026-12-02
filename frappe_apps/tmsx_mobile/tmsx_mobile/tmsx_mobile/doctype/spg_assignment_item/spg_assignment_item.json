@@ -1,0 +1,26 @@
+{
+  "actions": [],
+  "creation": "2026-12-02 00:00:00.000000",
+  "doctype": "DocType",
+  "editable_grid": 1,
+  "engine": "InnoDB",
+  "field_order": ["employee", "customer", "customer_name", "start_date", "end_date"],
+  "fields": [
+    {"fieldname": "employee", "fieldtype": "Link", "in_list_view": 1, "label": "SPG", "options": "Employee", "reqd": 1},
+    {"fieldname": "customer", "fieldtype": "Link", "in_list_view": 1, "label": "Customer", "options": "Customer", "reqd": 1},
+    {"fetch_from": "customer.customer_name", "fieldname": "customer_name", "fieldtype": "Data", "in_list_view": 1, "label": "Customer Name", "read_only": 1},
+    {"fieldname": "start_date", "fieldtype": "Date", "in_list_view": 1, "label": "Start Date"},
+    {"fieldname": "end_date", "fieldtype": "Date", "in_list_view": 1, "label": "End Date"}
+  ],
+  "istable": 1,
+  "links": [],
+  "modified": "2026-12-02 00:00:00.000000",
+  "modified_by": "Administrator",
+  "module": "TMSX Mobile",
+  "name": "SPG Assignment Item",
+  "owner": "Administrator",
+  "permissions": [],
+  "sort_field": "modified",
+  "sort_order": "DESC",
+  "states": []
+}

@@ -5,7 +5,7 @@ description: "A new Flutter project."
 publish_to: "none" # Remove this line if you wish to publish to pub.dev
 
 # The following defines the version and build number for your application.
-# A version number is three numbers separated by dots, like 1.2.43  
+# A version number is three numbers separated by dots, like 1.2.43
 # followed by an optional build number separated by a +.
 # Both the version and the builder number may be overridden in flutter
 # build by specifying --build-name and --build-number, respectively.
@@ -16,12 +16,12 @@ publish_to: "none" # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.0.9+48
+version: 1.4.8+112
 
 environment:
   sdk: ^3.12.0
 
-# Dependencies specify other packages that your package needs in                    Sorder to work.
+# Dependencies specify other packages that your package needs in Sorder to work.
 # To automatically upgrade your package dependencies to the latest versions
 # consider running `flutter pub upgrade --major-versions`. Alternatively,
 # dependencies can be manually updated by changing the version numbers below to
@@ -44,6 +44,13 @@ dependencies:
   sqflite: ^2.4.1
   share_plus: ^13.2.0
   url_launcher: ^6.3.2
+  permission_handler: ^12.0.1
+  print_bluetooth_thermal: ^1.1.9
+  esc_pos_utils_plus: ^2.0.4
+  printing: ^5.14.2
+  image: ^4.5.4
+  webview_flutter: ^4.13.0
+  file_picker: ^13.4.1
 
 dev_dependencies:
   flutter_test:

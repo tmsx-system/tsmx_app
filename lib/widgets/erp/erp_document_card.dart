@@ -6,28 +6,40 @@ import 'erp_status_badge.dart';
 class ErpDocumentCard extends StatelessWidget {
   final String id;
   final String party;
+  final String? partyDetail;
   final String statusText;
   final String date;
   final double value;
+  final String? valueLabel;
+  final String? valueExtra;
   final String? trailing;
   final VoidCallback? onTap;
+  final VoidCallback? onView;
   final VoidCallback? onEdit;
+  final VoidCallback? onSubmit;
   final VoidCallback? onDuplicate;
   final VoidCallback? onDownload;
+  final VoidCallback? onPrint;
   final VoidCallback? onDelete;
 
   const ErpDocumentCard({
     super.key,
     required this.id,
     required this.party,
+    this.partyDetail,
     required this.statusText,
     required this.date,
     required this.value,
+    this.valueLabel,
+    this.valueExtra,
     this.trailing,
     this.onTap,
+    this.onView,
     this.onEdit,
+    this.onSubmit,
     this.onDuplicate,
     this.onDownload,
+    this.onPrint,
     this.onDelete,
   });
 
@@ -102,6 +114,20 @@ class ErpDocumentCard extends StatelessWidget {
                             color: AppColors.slate,
                           ),
                         ),
+                        if (partyDetail != null &&
+                            partyDetail!.trim().isNotEmpty) ...[
+                          const SizedBox(height: 3),
+                          Text(
+                            partyDetail!.trim(),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.navy,
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -110,8 +136,11 @@ class ErpDocumentCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
                       ErpStatusBadge(statusText: statusText),
-                      if (onEdit != null ||
+                      if (onView != null ||
+                          onEdit != null ||
+                          onSubmit != null ||
                           onDuplicate != null ||
+                          onPrint != null ||
                           onDownload != null ||
                           onDelete != null) ...[
                         const SizedBox(height: 4),
@@ -139,12 +168,26 @@ class ErpDocumentCard extends StatelessWidget {
                               ),
                             ),
                             onSelected: (value) {
+                              if (value == 'view') onView?.call();
                               if (value == 'edit') onEdit?.call();
+                              if (value == 'submit') onSubmit?.call();
                               if (value == 'duplicate') onDuplicate?.call();
+                              if (value == 'print') onPrint?.call();
                               if (value == 'download') onDownload?.call();
                               if (value == 'delete') onDelete?.call();
                             },
                             itemBuilder: (context) => [
+                              if (onView != null)
+                                const PopupMenuItem(
+                                  value: 'view',
+                                  child: Row(
+                                    children: [
+                                      Icon(Icons.visibility_outlined, size: 18),
+                                      SizedBox(width: 8),
+                                      Text('Lihat Detail'),
+                                    ],
+                                  ),
+                                ),
                               if (onEdit != null)
                                 const PopupMenuItem(
                                   value: 'edit',
@@ -156,6 +199,20 @@ class ErpDocumentCard extends StatelessWidget {
                                     ],
                                   ),
                                 ),
+                              if (onSubmit != null)
+                                const PopupMenuItem(
+                                  value: 'submit',
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        Icons.check_circle_outline_rounded,
+                                        size: 18,
+                                      ),
+                                      SizedBox(width: 8),
+                                      Text('Submit'),
+                                    ],
+                                  ),
+                                ),
                               if (onDuplicate != null)
                                 const PopupMenuItem(
                                   value: 'duplicate',
@@ -164,6 +221,17 @@ class ErpDocumentCard extends StatelessWidget {
                                       Icon(Icons.copy_rounded, size: 18),
                                       SizedBox(width: 8),
                                       Text('Duplicate'),
+                                    ],
+                                  ),
+                                ),
+                              if (onPrint != null)
+                                const PopupMenuItem(
+                                  value: 'print',
+                                  child: Row(
+                                    children: [
+                                      Icon(Icons.print_outlined, size: 18),
+                                      SizedBox(width: 8),
+                                      Text('Print'),
                                     ],
                                   ),
                                 ),
@@ -214,10 +282,17 @@ class ErpDocumentCard extends StatelessWidget {
                     label: date.isEmpty ? '-' : date,
                   ),
                   _InfoPill(
-                    icon: Icons.payments_outlined,
-                    label: formattedValue,
+                    icon: valueLabel == null
+                        ? Icons.payments_outlined
+                        : Icons.inventory_2_outlined,
+                    label: valueLabel ?? formattedValue,
                     strong: true,
                   ),
+                  if (valueExtra != null && valueExtra!.trim().isNotEmpty)
+                    _InfoPill(
+                      icon: Icons.warehouse_outlined,
+                      label: valueExtra!.trim(),
+                    ),
                 ],
               ),
               if (trailing != null) ...[

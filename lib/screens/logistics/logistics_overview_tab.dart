@@ -2,19 +2,18 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../models/delivery_note.dart';
-import '../../state/app_state.dart';
+import '../../state/logistics/logistics_overview_state.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/erp_format.dart';
+import 'logistics_operations_tab.dart';
 import 'logistics_widgets.dart';
 
 class LogisticsOverviewTab extends StatelessWidget {
-  final ValueChanged<int> onMenuSelected;
-
-  const LogisticsOverviewTab({super.key, required this.onMenuSelected});
+  const LogisticsOverviewTab({super.key});
 
   @override
   Widget build(BuildContext context) {
-    final state = context.watch<AppState>();
+    final state = context.watch<LogisticsOverviewState>();
     final docs = state.deliveryNotes;
     final outstandingRows = docs.where(_isOutstanding).toList();
     final completed = docs
@@ -33,7 +32,8 @@ class LogisticsOverviewTab extends StatelessWidget {
     );
 
     return RefreshIndicator(
-      onRefresh: () => context.read<AppState>().refreshDeliveryNotes(),
+      onRefresh: () =>
+          context.read<LogisticsOverviewState>().refreshDeliveryNotes(),
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: logisticsPagePaddingOf(context),
@@ -72,7 +72,10 @@ class LogisticsOverviewTab extends StatelessWidget {
                 compact: true,
               ),
             ],
-            onTap: () => onMenuSelected(2),
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const DeliveryNoteListScreen()),
+            ),
           ),
           logisticsSectionGap,
           LogisticsMetricGrid(

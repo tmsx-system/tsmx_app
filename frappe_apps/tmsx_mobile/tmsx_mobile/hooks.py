@@ -1,5 +1,5 @@
 app_name = "tmsx_mobile"
-app_title = "TMSX Mobile"
+app_title = "TMSX App"
 app_publisher = "TMSX"
 app_description = "Mobile backend bridge for the TMSX ERP Flutter app"
 app_email = "admin@example.com"
@@ -24,8 +24,11 @@ fixtures = [
                     "Sales Visit",
                     "Sales Visit Competitor",
                     "Sales Visit Potential Order",
-                    "Delivery Tracking Point",
                     "Delivery Activity Log",
+                    "SPG Assignment",
+                    "SPG Assignment Item",
+                    "Store Target By SPG",
+                    "Store Target Item By SPG",
                 ],
             ]
         ],

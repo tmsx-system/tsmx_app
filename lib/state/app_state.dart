@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:developer' as developer;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config/app_config.dart';
 import '../models/sales_order.dart';
@@ -10,6 +11,7 @@ import '../models/sales_order_approval.dart';
 import '../models/purchase_order.dart';
 import '../models/delivery_note.dart';
 import '../models/delivery_activity_log.dart';
+import '../models/employee_attendance.dart';
 import '../models/erp_approval_todo.dart';
 import '../models/sales_invoice.dart';
 import '../models/purchase_receipt.dart';
@@ -41,32 +43,24 @@ import '../services/domains/sales_order_service.dart';
 import '../services/erp_services.dart';
 import '../services/frappe_service.dart';
 import '../services/local_app_database.dart';
+import '../services/mobile_site_registry_service.dart';
 import '../services/native_notification_service.dart';
-import '../services/sales_visit_location_service.dart';
+import '../services/employee_checkin_location_service.dart';
 import '../utils/erp_doc_utils.dart';
 import '../utils/num_parse.dart';
 import '../utils/frappe_page_walker.dart';
 import '../config/mobile_role_registry.dart';
 import '../utils/mobile_access.dart';
 
-class _LocalFrappeSite {
-  final String name;
-  final String baseUrl;
-
-  const _LocalFrappeSite({required this.name, required this.baseUrl});
-}
-
 class _ResolvedFrappeSite {
   final String code;
   final String name;
   final String baseUrl;
-  final bool directUrl;
 
   const _ResolvedFrappeSite({
     required this.code,
     required this.name,
     required this.baseUrl,
-    this.directUrl = false,
   });
 }
 
@@ -110,18 +104,26 @@ class AppState with ChangeNotifier {
   String? get mobileCompatibilityWarning => _mobileCompatibilityWarning;
   MobileBoot? _mobileBoot;
   MobileBoot? get mobileBoot => _mobileBoot;
+
+  Set<String>? _permissionEnabledModules;
+
   String get appDisplayName => _mobileBoot?.appName.trim().isNotEmpty == true
       ? _mobileBoot!.appName.trim()
       : MobileRoleRegistry.defaultAppName;
   String _selectedSiteName = '';
   String get selectedSiteName => _selectedSiteName;
+  String _selectedSiteCode = '';
+  String get selectedSiteCode => _selectedSiteCode;
   String get selectedSiteBaseUrl => _frappeService.baseUrl;
   bool get hasSelectedSite => _frappeService.baseUrl.trim().isNotEmpty;
 
   String _userRole = 'Unassigned';
   String get userRole => _userRole;
-  MobileAccess get mobileAccess =>
-      MobileAccess(role: _userRole, boot: _mobileBoot);
+  MobileAccess get mobileAccess => MobileAccess(
+    role: _userRole,
+    boot: _mobileBoot,
+    permissionModules: _permissionEnabledModules,
+  );
   bool get isSalesUserRole => mobileAccess.isSalesUser;
   bool get isSpgRole => mobileAccess.isSpg;
   bool get isSalesManagerRole => mobileAccess.isSalesManager;
@@ -138,6 +140,7 @@ class AppState with ChangeNotifier {
   bool get canUseSales => mobileAccess.canUse(MobileModule.sales);
   bool get canUseSpg => mobileAccess.canUse(MobileModule.spg);
   bool get canUsePurchase => mobileAccess.canUse(MobileModule.purchase);
+  bool get canUsePos => mobileAccess.canUse(MobileModule.pos);
   bool get canUseStock => mobileAccess.canUse(MobileModule.stock);
   bool get canUseWarehouse => mobileAccess.canUse(MobileModule.warehouse);
   bool get canUseLogistics => mobileAccess.canUse(MobileModule.logistics);
@@ -148,40 +151,181 @@ class AppState with ChangeNotifier {
   bool get canUseAccounting => mobileAccess.canUse(MobileModule.accounting);
   bool get canUsePlantation => mobileAccess.canUse(MobileModule.plantation);
 
+  void invalidateDoctypePermissionCache() {
+    _doctypeSubmitPermissionCache.clear();
+  }
+
   Future<bool> canReadDoctype(String doctype) =>
       _hasDoctypePermission(doctype, 'read');
+
+  Future<bool> canReadReport(String reportName) async {
+    final name = reportName.trim();
+    if (name.isEmpty || !_isAuthenticated) return false;
+    if (_isSampleMode || MobileRoleRegistry.isFullAccessRole(_userRole)) {
+      return true;
+    }
+
+    final site = _frappeService.baseUrl.trim();
+    final user = _currentUser?.trim() ?? _frappeService.username?.trim() ?? '';
+    final cacheKey = '$site::$user::report-roles::$name';
+    final cached = _doctypeSubmitPermissionCache[cacheKey];
+    if (cached != null) return cached;
+
+    var allowed = false;
+    try {
+      final report = await _frappeService.fetchDocument('Report', name);
+      final disabled = report['disabled'];
+      if (disabled == 1 || disabled == true || disabled == '1') {
+        allowed = false;
+      } else {
+        final reportRoles = <String>{
+          if (report['roles'] is List)
+            for (final row in (report['roles'] as List).whereType<Map>())
+              if ((row['role']?.toString().trim() ?? '').isNotEmpty)
+                row['role'].toString().trim().toLowerCase(),
+        };
+        if (reportRoles.isEmpty) {
+          try {
+            final rows = await _frappeService.fetchResource(
+              'Has Role',
+              fields: const ['role'],
+              filters: [
+                ['parent', '=', name],
+                ['parenttype', '=', 'Report'],
+              ],
+              limit: 80,
+            );
+            for (final row in rows) {
+              final role = row['role']?.toString().trim() ?? '';
+              if (role.isNotEmpty) reportRoles.add(role.toLowerCase());
+            }
+          } catch (_) {}
+        }
+        if (reportRoles.isEmpty) {
+          allowed = await _reportScriptPermits(name);
+        } else {
+          final userRoles = await _currentFrappeRoleNames();
+          allowed = userRoles.any(reportRoles.contains);
+          if (!allowed) allowed = await _reportScriptPermits(name);
+        }
+      }
+    } catch (_) {
+      allowed = await _reportScriptPermits(name);
+    }
+    _doctypeSubmitPermissionCache[cacheKey] = allowed;
+    return allowed;
+  }
+
+  Future<Set<String>> _currentFrappeRoleNames() async {
+    final names = <String>{
+      for (final role in _mobileBoot?.roles ?? const <String>[])
+        if (role.trim().isNotEmpty) role.trim().toLowerCase(),
+    };
+    final user = _currentUser?.trim() ?? _frappeService.username?.trim() ?? '';
+    if (user.isEmpty) return names;
+    try {
+      final doc = await _frappeService.fetchDocument('User', user);
+      final rows = doc['roles'];
+      if (rows is List) {
+        for (final row in rows.whereType<Map>()) {
+          final role = row['role']?.toString().trim() ?? '';
+          if (role.isNotEmpty) names.add(role.toLowerCase());
+        }
+      }
+    } catch (_) {}
+    return names;
+  }
+
+  /// Uses the same server check as opening a query report.
+  /// "You don't have access to Report" means the role is not on the report.
+  /// A missing Report checkbox on the ref DocType still means the report role matched.
+  Future<bool> _reportScriptPermits(String reportName) async {
+    try {
+      await _frappeService.callMethod(
+        'frappe.desk.query_report.get_script',
+        args: {'report_name': reportName},
+      );
+      return true;
+    } catch (error) {
+      final message = error.toString().toLowerCase();
+      if (message.contains("don't have access to report") ||
+          message.contains('do not have access to report') ||
+          message.contains('tidak memiliki akses ke report')) {
+        return false;
+      }
+      if (message.contains('permission to get a report') ||
+          message.contains('report permission')) {
+        return true;
+      }
+      return false;
+    }
+  }
 
   Future<bool> canCreateDoctype(String doctype) =>
       _hasDoctypePermission(doctype, 'create');
 
-  Future<bool> canWriteDoctype(String doctype) =>
-      _hasDoctypePermission(doctype, 'write');
+  Future<bool> canWriteDoctype(String doctype, {String docname = ''}) =>
+      _hasDoctypePermission(doctype, 'write', docname: docname);
 
-  Future<bool> canSubmitDoctype(String doctype) =>
-      _hasDoctypePermission(doctype, 'submit');
+  Future<bool> canSubmitDoctype(String doctype, {String docname = ''}) =>
+      _hasDoctypePermission(doctype, 'submit', docname: docname);
 
-  Future<bool> _hasDoctypePermission(String doctype, String permType) async {
+  Future<bool> canPrintDoctype(String doctype) =>
+      _hasDoctypePermission(doctype, 'print');
+
+  Future<bool> canDeleteDoctype(String doctype) =>
+      _hasDoctypePermission(doctype, 'delete');
+
+  Future<bool> canCancelDoctype(String doctype) =>
+      _hasDoctypePermission(doctype, 'cancel');
+
+  Future<bool> canAmendDoctype(String doctype) =>
+      _hasDoctypePermission(doctype, 'amend');
+
+  Future<bool> canReportDoctype(String doctype) =>
+      _hasDoctypePermission(doctype, 'report');
+
+  Future<bool> _hasDoctypePermission(
+    String doctype,
+    String permType, {
+    String docname = '',
+  }) async {
     final normalizedDoctype = doctype.trim();
     final normalizedPermType = permType.trim().toLowerCase();
+    final normalizedDocname = docname.trim();
     if (normalizedDoctype.isEmpty || !_isAuthenticated) return false;
     if (normalizedPermType.isEmpty) return false;
+    if (_isSampleMode) return true;
     if (MobileRoleRegistry.isFullAccessRole(_userRole)) return true;
 
     final site = _frappeService.baseUrl.trim();
     final user = _currentUser?.trim() ?? _frappeService.username?.trim() ?? '';
-    final cacheKey = '$site::$user::$normalizedDoctype::$normalizedPermType';
+    final cacheKey =
+        '$site::$user::$normalizedDoctype::$normalizedDocname::$normalizedPermType';
     final cached = _doctypeSubmitPermissionCache[cacheKey];
     if (cached != null) return cached;
 
     try {
       final result = await _frappeService.callMethod(
         'frappe.client.has_permission',
-        args: {'doctype': normalizedDoctype, 'perm_type': normalizedPermType},
+        args: {
+          'doctype': normalizedDoctype,
+          'docname': normalizedDocname,
+          'perm_type': normalizedPermType,
+        },
       );
       final allowed = _permissionResultToBool(result);
       _doctypeSubmitPermissionCache[cacheKey] = allowed;
       return allowed;
-    } catch (_) {
+    } catch (error, stack) {
+      if (!kReleaseMode) {
+        developer.log(
+          'has_permission failed for $normalizedDoctype/$normalizedPermType',
+          error: error,
+          stackTrace: stack,
+          name: 'MobileAccess',
+        );
+      }
       _doctypeSubmitPermissionCache[cacheKey] = false;
       return false;
     }
@@ -220,12 +364,7 @@ class AppState with ChangeNotifier {
     if (!_isAuthenticated) return;
     if (isSalesUserRole) {
       await resolveCurrentSalesIdentity();
-      await Future.wait([
-        fetchWarehousesFromFrappe(),
-        fetchInventoryFromFrappe(
-          filters: _inventoryScopeFiltersForCurrentRole(),
-        ),
-      ]);
+      unawaited(fetchWarehousesFromFrappe());
       return;
     }
     await prefetchInitialData();
@@ -240,16 +379,102 @@ class AppState with ChangeNotifier {
     final bootRole = _roleProfileFromMobileBoot(boot);
     if (bootRole.isNotEmpty && bootRole != MobileRole.unassigned) {
       await _applyCurrentRole(bootRole);
-      return;
+    } else {
+      final access = await _authService.fetchCurrentUserAccess(currentUser);
+      await _applyCurrentRole(access.roleProfile);
     }
-    final access = await _authService.fetchCurrentUserAccess(currentUser);
-    await _applyCurrentRole(access.roleProfile);
+    await refreshModuleAccessFromPermissions();
   }
 
   Future<void> _applyCurrentRole(String roleProfile) async {
     _userRole = _normalizeRoleProfile(roleProfile);
     final sp = await SharedPreferences.getInstance();
     await sp.setString(_prefsUserRoleKey, _userRole);
+    notifyListeners();
+  }
+
+  /// Builds [MobileAccess.enabledModules] from ERPNext doctype permissions.
+  Future<void> refreshModuleAccessFromPermissions() async {
+    if (!_isAuthenticated) {
+      _permissionEnabledModules = {MobileModule.dashboard};
+      notifyListeners();
+      return;
+    }
+
+    if (_isSampleMode || MobileRoleRegistry.isFullAccessRole(_userRole)) {
+      _permissionEnabledModules = MobileRoleRegistry.fullAccessModules();
+      notifyListeners();
+      return;
+    }
+
+    // Always re-check gate doctypes when rebuilding the module menu.
+    _doctypeSubmitPermissionCache.clear();
+
+    final generation = _runtimeGeneration;
+    final user = _currentUser;
+    final baseUrl = _frappeService.baseUrl;
+    final gateDoctypes = MobileRoleRegistry.gateDoctypes().toList();
+    final readable = <String>{};
+
+    await Future.wait(
+      gateDoctypes.map((doctype) async {
+        final allowed = await canReadDoctype(doctype);
+        if (allowed) readable.add(doctype);
+      }),
+    );
+
+    if (!_isSameRuntime(generation, user: user, baseUrl: baseUrl)) return;
+
+    final enabledModules = MobileRoleRegistry.modulesForReadableDoctypes(
+      readable,
+    );
+    const salesDocuments = {
+      'Sales Order',
+      'Delivery Note',
+      'Sales Invoice',
+      'Tukar Guling',
+    };
+    final hasSalesDocument = readable.any(salesDocuments.contains);
+    if (!hasSalesDocument) {
+      enabledModules.remove(MobileModule.sales);
+      if (readable.contains('Customer')) {
+        final customerSections = await Future.wait([
+          canReadReport('Inactive Customers'),
+          canReadDoctype('Item Price'),
+          canReadDoctype('NOO Request'),
+          canReadDoctype('Promo Request'),
+        ]);
+        if (!_isSameRuntime(generation, user: user, baseUrl: baseUrl)) return;
+        if (customerSections.any((allowed) => allowed)) {
+          enabledModules.add(MobileModule.sales);
+        }
+      }
+    }
+    if (_normalizeRoleProfile(_userRole) == MobileRole.spg) {
+      enabledModules.remove(MobileModule.sales);
+      const warehouseWork = {
+        'Stock Entry',
+        'Stock Reconciliation',
+        'Stock Opname',
+        'Reject',
+        'Bin',
+        'Stock Ledger Entry',
+        'Quality Inspection',
+      };
+      if (!readable.any(warehouseWork.contains)) {
+        enabledModules
+          ..remove(MobileModule.warehouse)
+          ..remove(MobileModule.stock)
+          ..remove(MobileModule.qualityControl);
+      }
+    }
+    _permissionEnabledModules = enabledModules;
+    if (!kReleaseMode) {
+      developer.log(
+        'enabledModules=$_permissionEnabledModules readable=$readable',
+        name: 'MobileAccess',
+      );
+    }
     notifyListeners();
   }
 
@@ -322,7 +547,10 @@ class AppState with ChangeNotifier {
     try {
       final identity = await _authService.resolveSalesIdentity(user);
       _currentEmployee = identity.employee;
-      _currentEmployeeProfile = identity.employeeProfile;
+      _currentEmployeeProfile = {
+        ..._currentEmployeeProfile,
+        ...identity.employeeProfile,
+      };
       _currentSalesPerson = identity.salesPerson;
     } catch (error) {
       _salesIdentityError = error.toString();
@@ -333,59 +561,87 @@ class AppState with ChangeNotifier {
 
   Future<Map<String, dynamic>> _ensureCurrentEmployee() async {
     final existing = _currentEmployee?.trim() ?? '';
-    if (existing.isNotEmpty) return _currentEmployeeProfile;
-
-    final user = _currentUser?.trim() ?? '';
-    if (user.isEmpty) {
-      throw Exception('User login belum tersedia.');
+    if (existing.isNotEmpty && _hasEmployeeProfileDetails(_currentEmployeeProfile)) {
+      return _currentEmployeeProfile;
     }
 
-    List<Map<String, dynamic>> rows;
-    try {
+    final profile = await refreshCurrentEmployeeProfile();
+    if ((_currentEmployee ?? '').trim().isEmpty) {
+      throw Exception(
+        'User ${_currentUser ?? ''} belum terhubung ke Employee melalui field User ID.',
+      );
+    }
+    return profile;
+  }
+
+  bool _hasEmployeeProfileDetails(Map<String, dynamic> profile) {
+    const keys = [
+      'gender',
+      'date_of_birth',
+      'date_of_joining',
+      'first_name',
+    ];
+    return keys.any((key) {
+      final value = profile[key]?.toString().trim() ?? '';
+      return value.isNotEmpty && value.toLowerCase() != 'null';
+    });
+  }
+
+  static const _employeeProfileFields = [
+    'name',
+    'employee_name',
+    'first_name',
+    'middle_name',
+    'last_name',
+    'user_id',
+    'gender',
+    'date_of_birth',
+    'date_of_joining',
+    'status',
+    'company',
+    'designation',
+    'department',
+    'branch',
+    'reports_to',
+    'employment_type',
+    'cell_number',
+    'grade',
+    'salutation',
+  ];
+
+  Future<List<Map<String, dynamic>>> _fetchEmployeeRows({
+    required List<List<dynamic>> filters,
+    int limit = 1,
+  }) async {
+    var remainingFields = List<String>.from(_employeeProfileFields);
+    while (remainingFields.isNotEmpty) {
       try {
-        rows = await _frappeService.fetchResource(
+        return await _frappeService.fetchResource(
           'Employee',
-          fields: const [
-            'name',
-            'employee_name',
-            'user_id',
-            'status',
-            'company',
-            'designation',
-            'department',
-            'branch',
-          ],
-          filters: [
-            ['user_id', '=', user],
-          ],
-          limit: 1,
+          fields: remainingFields,
+          filters: filters,
+          limit: limit,
         );
-      } catch (_) {
-        rows = await _frappeService.fetchResource(
-          'Employee',
-          fields: const ['name', 'employee_name', 'user_id'],
-          filters: [
-            ['user_id', '=', user],
-          ],
-          limit: 1,
-        );
+      } catch (error) {
+        final text = error.toString();
+        final badField = RegExp(
+          r'Field not permitted in query:\s*([a-zA-Z0-9_]+)',
+        ).firstMatch(text)?.group(1);
+        if (badField != null && remainingFields.contains(badField)) {
+          remainingFields.remove(badField);
+          continue;
+        }
+        final unknownColumn = RegExp(
+          r"Unknown column ['`]?(?:tabEmployee\.)?([a-zA-Z0-9_]+)",
+        ).firstMatch(text)?.group(1);
+        if (unknownColumn != null && remainingFields.contains(unknownColumn)) {
+          remainingFields.remove(unknownColumn);
+          continue;
+        }
+        rethrow;
       }
-    } catch (error) {
-      throw Exception(
-        'Role tidak memiliki izin membaca Employee.user_id. Detail: $error',
-      );
     }
-
-    if (rows.isEmpty) {
-      throw Exception(
-        'User $user belum terhubung ke Employee melalui field User ID.',
-      );
-    }
-
-    _currentEmployeeProfile = Map<String, dynamic>.from(rows.first);
-    _currentEmployee = _currentEmployeeProfile['name']?.toString() ?? '';
-    notifyListeners();
-    return _currentEmployeeProfile;
+    return const [];
   }
 
   List<SalesOrder> _salesOrders = [];
@@ -436,6 +692,12 @@ class AppState with ChangeNotifier {
       _materialRequestTrendPoints;
 
   List<SalesOrder> get salesOrders => _salesOrders;
+  int _sellingListEpoch = 0;
+  int get sellingListEpoch => _sellingListEpoch;
+
+  void _invalidateSellingDocumentLists() {
+    _sellingListEpoch++;
+  }
   List<PurchaseOrder> get purchaseOrders => _purchaseOrders;
   List<DeliveryNote> get deliveryNotes => _deliveryNotes;
   List<SalesInvoice> get salesInvoices => _salesInvoices;
@@ -447,8 +709,6 @@ class AppState with ChangeNotifier {
       _stockReconciliations;
   List<InventoryItem> get inventory => _inventory;
   List<String> get itemGroups => List.unmodifiable(_itemGroups);
-  List<SalesOrder> get dashboardSalesOrders => _salesOrders;
-  List<PurchaseOrder> get dashboardPurchaseOrders => _purchaseOrders;
 
   List<WarehouseInfo> _warehouses = [];
   List<WarehouseInfo> get warehouses => _warehouses;
@@ -462,6 +722,9 @@ class AppState with ChangeNotifier {
   List<ErpApprovalTodo> _sampleApprovalTodos = const [];
   List<ErpApprovalTodo> _approvalTodoSnapshot = const [];
   Future<List<ErpApprovalTodo>>? _approvalTodoFetchInFlight;
+  Future<Map<String, int>>? _workflowStateDocStatusInFlight;
+  Map<String, int> _workflowStateDocStatus = const {};
+  DateTime? _workflowStateDocStatusAt;
   List<ErpApprovalTodo> get cachedApprovalTodos => _isSampleMode
       ? _sampleApprovalTodos
       : List<ErpApprovalTodo>.unmodifiable(_approvalTodoSnapshot);
@@ -469,6 +732,7 @@ class AppState with ChangeNotifier {
   Timer? _notificationPollTimer;
   Future<void>? _notificationTickInFlight;
   final Map<String, Future<List<SalesInvoice>>> _collectionInvoiceInFlight = {};
+  Future<List<SalesCustomerOption>>? _salesCustomersInFlight;
   final Map<String, Future<List<CollectionPayment>>>
   _collectionPaymentInFlight = {};
   final Map<String, Future<Map<String, List<SalesInvoicePaymentAllocation>>>>
@@ -483,12 +747,12 @@ class AppState with ChangeNotifier {
   _qualityInspectionInFlight = {};
   static const Duration _notificationPollInterval = Duration(minutes: 2);
   static const Duration _documentCacheTtl = Duration(minutes: 2);
-  static const Duration _approvalTodoCacheTtl = Duration(minutes: 1);
+  static const Duration _approvalTodoCacheTtl = Duration(minutes: 5);
   static const String _approvalTodoDbCachePrefix = 'approval_todo_cache';
   static const Duration _salesVisitCacheTtl = Duration(seconds: 45);
   static const Duration _collectionCacheTtl = Duration(minutes: 10);
   static const String _collectionDbCachePrefix = 'collection_cache';
-  static const Duration _stockReportCacheTtl = Duration(minutes: 2);
+  static const Duration _stockReportCacheTtl = Duration(hours: 12);
   static const String _stockReportDbCachePrefix = 'stock_report_cache';
   static const Duration _warehouseTrackingCacheTtl = Duration(minutes: 2);
   static const String _warehouseTrackingDbCachePrefix =
@@ -496,6 +760,8 @@ class AppState with ChangeNotifier {
   static const Duration _qualityInspectionCacheTtl = Duration(minutes: 2);
   static const String _qualityInspectionDbCachePrefix =
       'quality_inspection_cache';
+  static const Duration _masterDataCacheTtl = Duration(hours: 12);
+  static const String _masterDataCachePrefix = 'master_data_cache';
   final Map<String, _CachedDocument> _documentCache = {};
   final Map<String, bool> _doctypeSubmitPermissionCache = {};
 
@@ -512,8 +778,6 @@ class AppState with ChangeNotifier {
   String? get salesOrdersError => _salesOrdersError;
   String _salesOrderSearch = '';
   String? _salesOrderStatus;
-  int _salesOrderQueryVersion = 0;
-  Future<void>? _salesOrdersFetchInFlight;
 
   int _sellingPeriodYear = DateTime.now().year;
   int _sellingPeriodMonth = DateTime.now().month;
@@ -677,8 +941,6 @@ class AppState with ChangeNotifier {
   String? get deliveryNotesError => _deliveryNotesError;
   String _deliveryNoteSearch = '';
   String? _deliveryNoteStatus;
-  int _deliveryNoteQueryVersion = 0;
-  Future<void>? _deliveryNotesFetchInFlight;
 
   bool _isSalesInvoicesLoading = false;
   bool get isSalesInvoicesLoading => _isSalesInvoicesLoading;
@@ -690,8 +952,6 @@ class AppState with ChangeNotifier {
   String? get salesInvoicesError => _salesInvoicesError;
   String _salesInvoiceSearch = '';
   String? _salesInvoiceStatus;
-  int _salesInvoiceQueryVersion = 0;
-  Future<void>? _salesInvoicesFetchInFlight;
 
   bool _isPurchaseReceiptsLoading = false;
   bool get isPurchaseReceiptsLoading => _isPurchaseReceiptsLoading;
@@ -751,23 +1011,21 @@ class AppState with ChangeNotifier {
   static const int _defaultFetchRowLimit = 500;
   static const int _documentPageSize = 50;
   static const String _prefsFrappeConfigKey = 'frappe_config';
+  static const String _prefsSkipAutoLoginKey = 'skip_auto_login';
+  static const String _prefsRememberDeviceKey = 'remember_device';
   static const String _prefsFrappeSiteHistoryKey = 'frappe_site_history';
   static const String _prefsSummaryCacheKey = 'erp_summary_cache';
   static const String _sellingTrendCachePrefix = 'selling_trend';
+  static const String _buyingTrendCachePrefix = 'buying_trend';
   static const String _documentDbCachePrefix = 'document_cache';
   static const Duration _sellingTrendCacheTtl = Duration(hours: 12);
   static const Duration _sellingTrendRemoteTimeout = Duration(seconds: 45);
   static const String _prefsApprovalNotificationCountKey =
       'approval_notification_count';
 
-  static final Map<String, _LocalFrappeSite> _localSiteCodes = {
-    for (final site in AppConfig.localFrappeSites)
-      site.code: _LocalFrappeSite(name: site.name, baseUrl: site.baseUrl),
-  };
-
   final ErpServices services;
-  final SalesVisitLocationService _visitLocationService =
-      SalesVisitLocationService();
+  final EmployeeCheckinLocationService _employeeCheckinLocationService =
+      EmployeeCheckinLocationService();
   SalesVisit? _activeSalesVisit;
   SalesVisit? get activeSalesVisit => _activeSalesVisit;
   SalesVisit? _activeSpgVisit;
@@ -775,17 +1033,8 @@ class AppState with ChangeNotifier {
   List<SalesVisit> _salesVisitCache = const [];
   DateTime? _salesVisitCacheAt;
   Future<List<SalesVisit>>? _salesVisitFetchInFlight;
-  VisitLocationPoint? _latestVisitLocation;
-  VisitLocationPoint? get latestVisitLocation => _latestVisitLocation;
-  String? _activeDeliveryTrackingNote;
-  String? get activeDeliveryTrackingNote => _activeDeliveryTrackingNote;
-  String? _latestDeliveryTrackingNote;
-  String? get latestDeliveryTrackingNote => _latestDeliveryTrackingNote;
-  VisitLocationPoint? _latestDeliveryDriverLocation;
-  VisitLocationPoint? get latestDeliveryDriverLocation =>
-      _latestDeliveryDriverLocation;
-  bool get isDeliveryDriverTrackingActive =>
-      _activeDeliveryTrackingNote?.isNotEmpty == true;
+  EmployeeCheckinLocation? _latestEmployeeCheckinLocation;
+  EmployeeCheckinLocation? get latestEmployeeCheckinLocation => _latestEmployeeCheckinLocation;
 
   FrappeService get _frappeService => services.frappe;
   AuthService get _authService => services.auth;
@@ -797,35 +1046,8 @@ class AppState with ChangeNotifier {
       services.purchaseInvoice;
 
   FrappeService get frappeService => _frappeService;
-
-  Map<String, _LocalFrappeSite> get _siteCatalog {
-    final sites = <String, _LocalFrappeSite>{..._localSiteCodes};
-    final defaultUrl = AppConfig.optionalFrappeBaseUrl;
-    if (defaultUrl.isNotEmpty) {
-      sites.putIfAbsent(
-        'TMSX',
-        () => _LocalFrappeSite(name: 'TMSX Default', baseUrl: defaultUrl),
-      );
-      sites.putIfAbsent(
-        'DEFAULT',
-        () => _LocalFrappeSite(name: 'Default ERP Site', baseUrl: defaultUrl),
-      );
-    }
-    return sites;
-  }
-
-  List<String> get localSiteCodeHints {
-    final codes = _siteCatalog.keys.toList()..sort();
-    return codes;
-  }
-
-  List<MapEntry<String, String>> get localSiteOptions {
-    final entries = _siteCatalog.entries
-        .map((entry) => MapEntry(entry.key, entry.value.name))
-        .toList();
-    entries.sort((a, b) => a.key.compareTo(b.key));
-    return entries;
-  }
+  final MobileSiteRegistryService _siteRegistryService =
+      MobileSiteRegistryService();
 
   Future<List<Map<String, String>>> loadFrappeSiteHistory() async {
     final sp = await SharedPreferences.getInstance();
@@ -852,6 +1074,55 @@ class AppState with ChangeNotifier {
     final user = _currentUser?.trim() ?? '';
     if (user.isEmpty) throw Exception('User login tidak tersedia.');
     return _authService.fetchCurrentUserProfile(user);
+  }
+
+  Future<Map<String, dynamic>> refreshCurrentEmployeeProfile() async {
+    final user = _currentUser?.trim() ?? '';
+    if (user.isEmpty) {
+      throw Exception('User login belum tersedia.');
+    }
+
+    final rows = await _fetchEmployeeRows(
+      filters: [
+        ['user_id', '=', user],
+      ],
+    );
+    if (rows.isEmpty) {
+      _currentEmployee = null;
+      _currentEmployeeProfile = const {};
+      notifyListeners();
+      return const {};
+    }
+
+    final profile = Map<String, dynamic>.from(rows.first);
+    final name = profile['name']?.toString().trim() ?? '';
+    if (name.isEmpty) {
+      _currentEmployee = null;
+      _currentEmployeeProfile = const {};
+      notifyListeners();
+      return const {};
+    }
+
+    try {
+      final doc = await _frappeService.fetchDocument('Employee', name);
+      profile.addAll(doc);
+    } catch (_) {}
+
+    _currentEmployee = name;
+    _currentEmployeeProfile = profile;
+    notifyListeners();
+    return profile;
+  }
+
+  Future<Map<String, dynamic>> updateCurrentEmployeeProfile(
+    Map<String, dynamic> fields,
+  ) async {
+    final name = _currentEmployee?.trim() ?? '';
+    if (name.isEmpty) {
+      throw Exception('Akun ini belum terhubung ke Employee.');
+    }
+    await _frappeService.updateDocument('Employee', name, fields);
+    return refreshCurrentEmployeeProfile();
   }
 
   Future<String> uploadCurrentUserImage(String filePath) {
@@ -881,7 +1152,12 @@ class AppState with ChangeNotifier {
         baseUrl: _frappeService.baseUrl,
         storedName: cfg?['siteName'],
       );
+      _selectedSiteCode = (cfg?['siteCode'] ?? '').trim().toUpperCase();
     }
+    try {
+      final sp = await SharedPreferences.getInstance();
+      _rememberDevice = sp.getBool(_prefsRememberDeviceKey) ?? true;
+    } catch (_) {}
     if (cfg == null) return;
 
     if (cfg['username'] != null) {
@@ -919,19 +1195,12 @@ class AppState with ChangeNotifier {
     return false;
   }
 
-  String _siteNameForBaseUrl(String baseUrl) {
-    final normalized = _normalizeBaseUrl(baseUrl);
-    if (normalized.isEmpty) return 'ERP Site';
-    for (final site in _siteCatalog.values) {
-      if (_normalizeBaseUrl(site.baseUrl) == normalized) return site.name;
-    }
-    return 'ERP Site';
-  }
-
   String _publicSiteName({required String baseUrl, String? storedName}) {
     final name = storedName?.trim() ?? '';
     if (name.isNotEmpty && !_looksLikeTechnicalHost(name)) return name;
-    return _siteNameForBaseUrl(baseUrl);
+    final normalized = _normalizeBaseUrl(baseUrl);
+    if (normalized.isEmpty) return 'ERP Site';
+    return _hostLabel(normalized);
   }
 
   String _activeFrappeBaseUrl([String? baseUrl]) {
@@ -946,9 +1215,8 @@ class AppState with ChangeNotifier {
     required String codeOrUrl,
     String? displayName,
   }) async {
-    final resolved = _resolveLocalSite(codeOrUrl);
+    final resolved = await _resolveRegisteredSite(codeOrUrl);
     if (resolved == null) {
-      _lastAuthError = 'Kode perusahaan/site tidak valid.';
       notifyListeners();
       return false;
     }
@@ -969,6 +1237,7 @@ class AppState with ChangeNotifier {
       await _clearSummaryCache();
     }
     _frappeService.baseUrl = baseUrl;
+    _selectedSiteCode = resolved.code;
     _selectedSiteName = _publicSiteName(
       baseUrl: baseUrl,
       storedName: displayName?.trim().isNotEmpty == true
@@ -977,6 +1246,7 @@ class AppState with ChangeNotifier {
     );
     await _saveFrappeConfigPatch({
       'baseUrl': baseUrl,
+      'siteCode': _selectedSiteCode,
       'siteName': _selectedSiteName,
     });
     _lastAuthError = null;
@@ -984,28 +1254,31 @@ class AppState with ChangeNotifier {
     return true;
   }
 
-  _ResolvedFrappeSite? _resolveLocalSite(String codeOrUrl) {
-    final raw = codeOrUrl.trim();
-    if (raw.isEmpty) return null;
-    if (raw.contains('.') ||
-        raw.startsWith('http://') ||
-        raw.startsWith('https://')) {
-      final baseUrl = _normalizeBaseUrl(raw);
+  Future<_ResolvedFrappeSite?> _resolveRegisteredSite(String codeOrUrl) async {
+    try {
+      final registered = await _siteRegistryService.resolveSite(codeOrUrl);
+      if (!registered.enabled) {
+        _lastAuthError =
+            'Site ${registered.siteName} belum aktif. Tunggu approval developer TMSX Hub.';
+        return null;
+      }
+      final baseUrl = _normalizeBaseUrl(registered.siteUrl);
+      if (baseUrl.isEmpty) {
+        _lastAuthError = 'Site URL registry tidak valid.';
+        return null;
+      }
       return _ResolvedFrappeSite(
-        code: _hostLabel(baseUrl).toUpperCase(),
-        name: _siteNameForBaseUrl(baseUrl),
+        code: registered.siteCode.trim().isEmpty
+            ? _hostLabel(baseUrl).toUpperCase()
+            : registered.siteCode.trim().toUpperCase(),
+        name: registered.siteName,
         baseUrl: baseUrl,
-        directUrl: true,
       );
+    } catch (error) {
+      _lastAuthError =
+          'Site belum aktif atau belum terdaftar di registry TMSX Hub. Detail: ${_cleanShortFrappeError(error)}';
+      return null;
     }
-    final code = raw.toUpperCase();
-    final site = _siteCatalog[code];
-    if (site == null) return null;
-    return _ResolvedFrappeSite(
-      code: code,
-      name: site.name,
-      baseUrl: site.baseUrl,
-    );
   }
 
   Future<void> _saveFrappeConfigPatch(Map<String, String> patch) async {
@@ -1017,6 +1290,7 @@ class AppState with ChangeNotifier {
 
   Future<void> _saveFrappeSiteHistory({
     required String baseUrl,
+    required String siteCode,
     required String siteName,
   }) async {
     final sp = await SharedPreferences.getInstance();
@@ -1027,6 +1301,7 @@ class AppState with ChangeNotifier {
     final next = <Map<String, String>>[
       {
         'baseUrl': normalizedBaseUrl,
+        if (siteCode.trim().isNotEmpty) 'siteCode': siteCode.trim(),
         'siteName': _publicSiteName(
           baseUrl: normalizedBaseUrl,
           storedName: siteName,
@@ -1036,6 +1311,8 @@ class AppState with ChangeNotifier {
         if (_normalizeBaseUrl(entry['baseUrl'] ?? '') != normalizedBaseUrl)
           {
             'baseUrl': _normalizeBaseUrl(entry['baseUrl'] ?? ''),
+            if ((entry['siteCode'] ?? '').trim().isNotEmpty)
+              'siteCode': entry['siteCode']!.trim(),
             'siteName': _publicSiteName(
               baseUrl: entry['baseUrl'] ?? '',
               storedName: entry['siteName'],
@@ -1045,6 +1322,8 @@ class AppState with ChangeNotifier {
 
     await sp.setString(_prefsFrappeSiteHistoryKey, jsonEncode(next));
   }
+
+  bool _notifyQueued = false;
 
   AppState({ErpServices? services}) : services = services ?? ErpServices() {
     () async {
@@ -1056,7 +1335,24 @@ class AppState with ChangeNotifier {
     }();
   }
 
-  /// Called from splash — restores session and prefetches core data.
+  @override
+  void notifyListeners() {
+    final phase = SchedulerBinding.instance.schedulerPhase;
+    final duringBuild =
+        phase == SchedulerPhase.persistentCallbacks ||
+        phase == SchedulerPhase.midFrameMicrotasks;
+    if (!duringBuild) {
+      super.notifyListeners();
+      return;
+    }
+    if (_notifyQueued) return;
+    _notifyQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _notifyQueued = false;
+      super.notifyListeners();
+    });
+  }
+
   Future<bool> initApp() async {
     _isInitializing = true;
     notifyListeners();
@@ -1076,6 +1372,9 @@ class AppState with ChangeNotifier {
     if (cfg == null || !cfg.containsKey('username') || password.isEmpty) {
       return false;
     }
+    if (await _shouldSkipAutoLogin()) {
+      return false;
+    }
 
     try {
       if (_frappeService.baseUrl.trim().isEmpty) return false;
@@ -1083,13 +1382,14 @@ class AppState with ChangeNotifier {
       await _frappeService.login(cfg['username']!, password);
       _isAuthenticated = true;
       _currentUser = cfg['username'];
+      await _setSkipAutoLogin(false);
       await syncCurrentUserRoleFromFrappe();
       _startNotificationPolling();
       unawaited(prefetchInitialData());
       notifyListeners();
       return true;
     } catch (_) {
-      await clearSessionConfig();
+      await _setSkipAutoLogin(true);
       _isAuthenticated = false;
       _currentUser = null;
       _userRole = 'Unassigned';
@@ -1099,15 +1399,32 @@ class AppState with ChangeNotifier {
     }
   }
 
+  Future<bool> _shouldSkipAutoLogin() async {
+    try {
+      final sp = await SharedPreferences.getInstance();
+      return sp.getBool(_prefsSkipAutoLoginKey) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _setSkipAutoLogin(bool value) async {
+    try {
+      final sp = await SharedPreferences.getInstance();
+      await sp.setBool(_prefsSkipAutoLoginKey, value);
+    } catch (_) {}
+  }
+
+  Future<Map<String, String>?> loadSavedLoginCredentials() {
+    return _loadFrappeConfig();
+  }
+
   Future<void> prefetchInitialData() async {
     final generation = _runtimeGeneration;
     final user = _currentUser;
     final baseUrl = _frappeService.baseUrl;
     try {
-      await Future.wait([
-        if (canUseApprovals) fetchApprovalTodos(),
-        refreshNotifications(silent: true),
-      ]);
+      await refreshNotifications(silent: true);
       if (!_isSameRuntime(generation, user: user, baseUrl: baseUrl)) return;
     } catch (_) {
       // Prefetch failures should not block login.
@@ -1185,6 +1502,12 @@ class AppState with ChangeNotifier {
             'baseUrl': cfg['baseUrl']!,
           if (cfg['siteName']?.trim().isNotEmpty == true)
             'siteName': cfg['siteName']!,
+          if (cfg['siteCode']?.trim().isNotEmpty == true)
+            'siteCode': cfg['siteCode']!,
+          if (cfg['username']?.trim().isNotEmpty == true)
+            'username': cfg['username']!,
+          if (_rememberDevice && (cfg['password'] ?? '').isNotEmpty)
+            'password': cfg['password']!,
         };
         if (next.isEmpty) {
           await sp.remove(_prefsFrappeConfigKey);
@@ -1193,6 +1516,7 @@ class AppState with ChangeNotifier {
         }
       }
       await sp.remove(_prefsUserRoleKey);
+      await sp.setBool(_prefsSkipAutoLoginKey, true);
     } catch (_) {}
     _frappeService.username = null;
     _frappeService.password = null;
@@ -1204,9 +1528,11 @@ class AppState with ChangeNotifier {
       await sp.remove(_summaryCachePrefsKey);
       await sp.remove(_prefsSummaryCacheKey);
       await LocalAppDatabase.instance.deleteByPrefix(_sellingTrendCachePrefix);
+      await LocalAppDatabase.instance.deleteByPrefix(_buyingTrendCachePrefix);
       await LocalAppDatabase.instance.deleteByPrefix(_documentDbCachePrefix);
       await LocalAppDatabase.instance.deleteByPrefix(_collectionDbCachePrefix);
       await LocalAppDatabase.instance.deleteByPrefix(_stockReportDbCachePrefix);
+      await LocalAppDatabase.instance.deleteByPrefix('warehouse_stock_report');
       await LocalAppDatabase.instance.deleteByPrefix(
         _warehouseTrackingDbCachePrefix,
       );
@@ -1216,6 +1542,7 @@ class AppState with ChangeNotifier {
       await LocalAppDatabase.instance.deleteByPrefix(
         _approvalTodoDbCachePrefix,
       );
+      await LocalAppDatabase.instance.deleteByPrefix(_masterDataCachePrefix);
     } catch (_) {}
   }
 
@@ -1225,49 +1552,28 @@ class AppState with ChangeNotifier {
     return '$_prefsSummaryCacheKey::$site::$user';
   }
 
-  Future<void> resetLocalAppCache({bool keepSiteSelection = true}) async {
-    _stopNotificationPolling();
-    await _visitLocationService.stopTracking();
-    final sp = await SharedPreferences.getInstance();
-    final cfg = keepSiteSelection ? await _loadFrappeConfig() : null;
-    final history = keepSiteSelection
-        ? sp.getString(_prefsFrappeSiteHistoryKey)
-        : null;
+  Future<void> resetLocalAppCache() async {
+    await _clearSummaryCache();
+    try {
+      await LocalAppDatabase.instance.deleteByPrefix('warehouse_master_cache');
+      await LocalAppDatabase.instance.deleteByPrefix('item_group_master_cache');
+      await LocalAppDatabase.instance.deleteByPrefix('sales_overview');
+    } catch (_) {}
 
-    for (final key in sp.getKeys().toList()) {
-      if (key == _prefsFrappeConfigKey && keepSiteSelection) continue;
-      if (key == _prefsFrappeSiteHistoryKey && keepSiteSelection) continue;
-      if (key.startsWith(_prefsSummaryCacheKey) ||
-          key == _prefsUserRoleKey ||
-          key == _prefsFrappeConfigKey ||
-          key == _prefsFrappeSiteHistoryKey) {
-        await sp.remove(key);
-      }
-    }
-    await LocalAppDatabase.instance.deleteByPrefix(_sellingTrendCachePrefix);
-    await LocalAppDatabase.instance.deleteByPrefix(_documentDbCachePrefix);
+    _documentCache.clear();
+    _doctypeSubmitPermissionCache.clear();
+    _buyingSupplierTypeIdsCacheKey = null;
+    _buyingSupplierTypeIdsCache = null;
+    _warehouses = [];
+    _itemGroups = [];
+    notifyListeners();
 
-    if (keepSiteSelection && cfg != null) {
-      await sp.setString(_prefsFrappeConfigKey, jsonEncode(cfg));
-    }
-    if (keepSiteSelection && history != null) {
-      await sp.setString(_prefsFrappeSiteHistoryKey, history);
-    }
-
-    _frappeService.username = null;
-    _frappeService.password = null;
-    _mobileBoot = null;
-    _mobileCompatibilityWarning = null;
-    _currentUser = null;
-    _currentEmployee = null;
-    _currentEmployeeProfile = const {};
-    _currentSalesPerson = null;
-    _salesIdentityUser = null;
-    _salesIdentityRequest = null;
-    _salesIdentityError = null;
-    _userRole = 'Unassigned';
-    _isAuthenticated = false;
-    _resetRuntimeDataForTenantSwitch();
+    try {
+      await fetchWarehousesFromFrappe();
+    } catch (_) {}
+    try {
+      await fetchSalesCustomers(forceRefresh: true);
+    } catch (_) {}
     notifyListeners();
   }
 
@@ -1351,10 +1657,7 @@ class AppState with ChangeNotifier {
     _purchaseReceiptStatus = null;
     _purchaseInvoiceStatus = null;
     _materialRequestStatus = null;
-    _salesOrderQueryVersion++;
     _purchaseOrderQueryVersion++;
-    _deliveryNoteQueryVersion++;
-    _salesInvoiceQueryVersion++;
     _purchaseReceiptQueryVersion++;
     _purchaseInvoiceQueryVersion++;
     _materialRequestQueryVersion++;
@@ -1380,6 +1683,7 @@ class AppState with ChangeNotifier {
     _summarySyncStatus = SummarySyncStatus.idle;
     _summaryProcessedRows = 0;
     _doctypeSubmitPermissionCache.clear();
+    _permissionEnabledModules = null;
     _documentCache.clear();
     _approvalTodoSnapshot = const [];
     _approvalTodoFetchInFlight = null;
@@ -1389,6 +1693,7 @@ class AppState with ChangeNotifier {
     _salesVisitCacheAt = null;
     _salesVisitFetchInFlight = null;
     _collectionInvoiceInFlight.clear();
+    _salesCustomersInFlight = null;
     _collectionPaymentInFlight.clear();
     _collectionAllocationInFlight.clear();
     _stockAgingInFlight.clear();
@@ -1401,7 +1706,15 @@ class AppState with ChangeNotifier {
 
   void setRememberDevice(bool value) {
     _rememberDevice = value;
+    unawaited(_persistRememberDevice());
     notifyListeners();
+  }
+
+  Future<void> _persistRememberDevice() async {
+    try {
+      final sp = await SharedPreferences.getInstance();
+      await sp.setBool(_prefsRememberDeviceKey, _rememberDevice);
+    } catch (_) {}
   }
 
   Future<bool> login(
@@ -1429,6 +1742,7 @@ class AppState with ChangeNotifier {
       await _frappeService.login(username, password);
       _isAuthenticated = true;
       _currentUser = username;
+      await _setSkipAutoLogin(false);
       await syncCurrentUserRoleFromFrappe();
       _startNotificationPolling();
       unawaited(prefetchInitialData());
@@ -1464,7 +1778,9 @@ class AppState with ChangeNotifier {
     _salesIdentityUser = _currentUser;
     _salesIdentityError = null;
     _userRole = MobileRole.developer;
+    _permissionEnabledModules = MobileRoleRegistry.fullAccessModules();
     _selectedSiteName = 'Sample Offline';
+    _selectedSiteCode = 'SAMPLE';
     _frappeService.baseUrl = '';
 
     _loadSampleData();
@@ -1695,10 +2011,9 @@ class AppState with ChangeNotifier {
 
   Future<void> logout() async {
     _stopNotificationPolling();
-    await _visitLocationService.stopTracking();
     _activeSalesVisit = null;
     _activeSpgVisit = null;
-    _latestVisitLocation = null;
+    _latestEmployeeCheckinLocation = null;
     _mobileCompatibilityWarning = null;
     _mobileBoot = null;
     _salesOrderApprovalTodoCount = 0;
@@ -1708,6 +2023,7 @@ class AppState with ChangeNotifier {
     _isAuthenticated = false;
     _currentUser = null;
     _userRole = 'Unassigned';
+    await _clearSummaryCache();
     await clearSessionConfig();
     notifyListeners();
   }
@@ -1787,7 +2103,9 @@ class AppState with ChangeNotifier {
       final sp = await SharedPreferences.getInstance();
       final previous = sp.getInt(_approvalNotificationCountPrefsKey);
       final todos = await fetchApprovalTodos();
-      final count = todos.where((todo) => todo.actions.isNotEmpty).length;
+      final count = todos
+          .where((todo) => approvalDecisionActions(todo.actions).isNotEmpty)
+          .length;
       await sp.setInt(_approvalNotificationCountPrefsKey, count);
       if (count <= 0) return;
       if (previous != null && count <= previous) return;
@@ -1817,7 +2135,6 @@ class AppState with ChangeNotifier {
   @override
   void dispose() {
     _stopNotificationPolling();
-    unawaited(_visitLocationService.stopTracking());
     super.dispose();
   }
 
@@ -1848,13 +2165,15 @@ class AppState with ChangeNotifier {
     return salesPerson;
   }
 
+  Future<List<List<dynamic>>?> salesDocumentScopeFilters([
+    String doctype = '',
+  ]) {
+    return _salesDocumentScopeFilters(doctype);
+  }
+
   Future<List<List<dynamic>>?> _salesDocumentScopeFilters(String _) async {
     final salesPerson = await _salesPersonScopeName();
     if (salesPerson == null) return const [];
-
-    // Avoid scanning Sales Team rows and then querying parent documents by a
-    // large name list. ERPNext Report View can filter SO/DN/SI through the
-    // Sales Team child table directly, which is much faster for Sales User.
     return [
       ['Sales Team', 'sales_person', '=', salesPerson],
     ];
@@ -1898,7 +2217,9 @@ class AppState with ChangeNotifier {
     }
   }
 
-  Future<List<SalesCustomerOption>> fetchSalesCustomers() async {
+  Future<List<SalesCustomerOption>> fetchSalesCustomers({
+    bool forceRefresh = false,
+  }) async {
     if (_isSampleMode) {
       return const [
         SalesCustomerOption(
@@ -1921,97 +2242,138 @@ class AppState with ChangeNotifier {
     }
     if (_shouldScopeSalesData &&
         (_currentSalesPerson == null || _currentSalesPerson!.isEmpty)) {
-      await resolveCurrentSalesIdentity();
+      try {
+        await resolveCurrentSalesIdentity();
+      } catch (_) {}
+    }
+    if (_shouldScopeSalesData &&
+        (_currentSalesPerson == null || _currentSalesPerson!.trim().isEmpty)) {
+      return const [];
+    }
+
+    final cacheKey = _salesCustomersCacheKey(
+      salesPerson: _shouldScopeSalesData
+          ? 'team:${_currentSalesPerson?.trim() ?? ''}'
+          : 'all',
+    );
+    if (!forceRefresh) {
+      final cachedCustomers = await _readSalesCustomersFromDb(cacheKey);
+      if (cachedCustomers != null) return cachedCustomers;
+      final inFlight = _salesCustomersInFlight;
+      if (inFlight != null) return inFlight;
+    }
+
+    final request = () async {
+      try {
+        final customers = await _customerService.fetchSalesCustomers(
+          salesPerson: _currentSalesPerson,
+        );
+        await _writeSalesCustomersToDb(cacheKey, customers);
+        return customers;
+      } catch (error) {
+        final cachedCustomers = await _readSalesCustomersFromDb(cacheKey);
+        if (cachedCustomers != null) return cachedCustomers;
+        rethrow;
+      }
+    }();
+    _salesCustomersInFlight = request;
+    try {
+      return await request;
+    } finally {
+      if (identical(_salesCustomersInFlight, request)) {
+        _salesCustomersInFlight = null;
+      }
+    }
+  }
+
+  Future<List<SalesCustomerOption>> searchSalesCustomers(String query) async {
+    final q = query.trim();
+    if (q.isEmpty) return fetchSalesCustomers();
+    if (_isSampleMode) {
+      final cached = await fetchSalesCustomers();
+      final needle = q.toLowerCase();
+      return cached
+          .where(
+            (customer) =>
+                customer.id.toLowerCase().contains(needle) ||
+                customer.name.toLowerCase().contains(needle),
+          )
+          .toList();
     }
     if (_shouldScopeSalesData &&
         (_currentSalesPerson == null || _currentSalesPerson!.isEmpty)) {
-      throw Exception(
-        _salesIdentityError ?? 'Sales Person user login belum tersedia.',
-      );
+      try {
+        await resolveCurrentSalesIdentity();
+      } catch (_) {}
     }
-    final customers = await _customerService.fetchSalesCustomers(
-      salesPerson: _shouldScopeSalesData ? _currentSalesPerson : null,
-    );
-    if (!_shouldScopeSalesData || customers.isNotEmpty) return customers;
-    return _fetchSalesCustomersFromSalesDocuments(_currentSalesPerson!.trim());
-  }
-
-  Future<List<SalesCustomerOption>> _fetchSalesCustomersFromSalesDocuments(
-    String salesPerson,
-  ) async {
-    final customerRows = <String, Map<String, dynamic>>{};
-    for (final spec in const [
-      _SalesCustomerDocumentSpec(
-        doctype: 'Sales Order',
-        dateField: 'transaction_date',
-      ),
-      _SalesCustomerDocumentSpec(
-        doctype: 'Delivery Note',
-        dateField: 'posting_date',
-      ),
-      _SalesCustomerDocumentSpec(
-        doctype: 'Sales Invoice',
-        dateField: 'posting_date',
-      ),
-    ]) {
-      final rows = await _tryFetchSalesCustomerRowsFromDocumentType(
-        spec,
-        salesPerson,
-      );
-      for (final row in rows) {
-        final customer = row['customer']?.toString().trim() ?? '';
-        if (customer.isEmpty || customerRows.containsKey(customer)) continue;
-        customerRows[customer] = row;
-      }
-    }
-    final result =
-        customerRows.values
-            .map(
-              (row) => SalesCustomerOption(
-                id: row['customer']?.toString().trim() ?? '',
-                name: row['customer_name']?.toString().trim().isNotEmpty == true
-                    ? row['customer_name']!.toString()
-                    : row['customer']?.toString().trim() ?? '',
-                salesTeam: [
-                  {'sales_person': salesPerson, 'allocated_percentage': 100},
-                ],
-              ),
-            )
-            .where((customer) => customer.id.isNotEmpty)
-            .toList()
-          ..sort((a, b) => a.name.compareTo(b.name));
-    return result;
-  }
-
-  Future<List<Map<String, dynamic>>> _tryFetchSalesCustomerRowsFromDocumentType(
-    _SalesCustomerDocumentSpec spec,
-    String salesPerson,
-  ) async {
-    try {
-      final rows = await _fetchAllResourcePages(
-        doctype: spec.doctype,
-        fields: const ['name', 'customer', 'customer_name'],
-        filters: const [
-          ['docstatus', '!=', 2],
-        ],
-        orderBy: '${spec.dateField} desc, modified desc',
-        maxRows: 80,
-      );
-      final documents = await _fetchDocumentsInBatches(
-        spec.doctype,
-        rows.map((row) => row['name']?.toString().trim() ?? ''),
-      );
-      return rows.where((row) {
-        final name = row['name']?.toString().trim() ?? '';
-        final document = documents[name];
-        if (document == null) return false;
-        return _documentChildRows(
-          document['sales_team'],
-        ).any((team) => team['sales_person']?.toString().trim() == salesPerson);
-      }).toList();
-    } catch (_) {
+    if (_shouldScopeSalesData &&
+        (_currentSalesPerson == null || _currentSalesPerson!.trim().isEmpty)) {
       return const [];
     }
+    try {
+      return await _customerService.searchSalesCustomers(
+        q,
+        salesPerson: _currentSalesPerson,
+      );
+    } catch (_) {
+      final cached = await fetchSalesCustomers();
+      final needle = q.toLowerCase();
+      return cached
+          .where(
+            (customer) =>
+                customer.id.toLowerCase().contains(needle) ||
+                customer.name.toLowerCase().contains(needle),
+          )
+          .toList();
+    }
+  }
+
+  Future<List<SalesCustomerOption>?> _readSalesCustomersFromDb(
+    String key,
+  ) async {
+    final json = await LocalAppDatabase.instance.readJson(key);
+    if (json == null) return null;
+    try {
+      final rows = json['rows'];
+      if (rows is! List) return null;
+      return rows
+          .whereType<Map>()
+          .map(
+            (row) =>
+                SalesCustomerOption.fromJson(
+                  Map<String, dynamic>.from(row),
+                ).copyWithSalesTeam(
+                  (row['sales_team'] as List? ?? const [])
+                      .whereType<Map>()
+                      .map((team) => Map<String, dynamic>.from(team))
+                      .toList(),
+                ),
+          )
+          .toList();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _writeSalesCustomersToDb(
+    String key,
+    List<SalesCustomerOption> customers,
+  ) {
+    return LocalAppDatabase.instance.writeJson(key, {
+      'rows': customers.map((customer) => customer.toJson()).toList(),
+    }, ttl: _masterDataCacheTtl);
+  }
+
+  String _salesCustomersCacheKey({String? salesPerson}) {
+    final site = _frappeService.baseUrl.trim();
+    final user = _currentUser?.trim() ?? _frappeService.username?.trim() ?? '';
+    return [
+      _masterDataCachePrefix,
+      'sales_customers_by_team',
+      site,
+      user,
+      salesPerson?.trim() ?? '',
+    ].join('|');
   }
 
   Future<List<SalesInvoice>> fetchCollectionOutstandingInvoices() async {
@@ -2120,10 +2482,40 @@ class AppState with ChangeNotifier {
         .map((row) => row['name']?.toString().trim() ?? '')
         .where((id) => id.isNotEmpty)
         .toList();
-    final documents = await _fetchDocumentsInBatches('Sales Invoice', ids);
+    List<Map<String, dynamic>> extra = const [];
+    try {
+      extra = await _fetchAllResourcePages(
+        doctype: 'Sales Invoice',
+        fields: const [
+          'name',
+          'tukar_faktur',
+          'custom_tukar_faktur',
+          'no_tukar_faktur',
+          'nomor_tukar_faktur',
+          'tukar_faktur_no',
+          'tanggal_tukar_faktur',
+          'custom_tanggal_tukar_faktur',
+          'jatuh_tempo_tukar_faktur',
+          'custom_jatuh_tempo_tukar_faktur',
+        ],
+        filters: [
+          ['name', 'in', ids],
+        ],
+        maxRows: ids.length,
+      );
+    } catch (_) {
+      extra = const [];
+    }
+    final extraByName = <String, Map<String, dynamic>>{
+      for (final row in extra)
+        if ((row['name']?.toString().trim() ?? '').isNotEmpty)
+          row['name'].toString().trim(): row,
+    };
     final enriched = rows.map((row) {
       final id = row['name']?.toString().trim() ?? '';
-      return {...row, if (documents[id] != null) ...documents[id]!};
+      final extraRow = extraByName[id];
+      if (extraRow == null) return row;
+      return {...row, ...extraRow};
     }).toList();
 
     final tukarFakturIds = enriched
@@ -3133,18 +3525,18 @@ class AppState with ChangeNotifier {
     return _customerService.fetchVisitLocation(customer);
   }
 
-  Future<VisitLocationPoint> getCurrentVisitLocation() async {
-    final point = await _visitLocationService.currentPosition();
-    _latestVisitLocation = point;
+  Future<EmployeeCheckinLocation> getCurrentEmployeeCheckinLocation() async {
+    final point = await _employeeCheckinLocationService.currentPosition();
+    _latestEmployeeCheckinLocation = point;
     notifyListeners();
     return point;
   }
 
   double visitDistanceTo(
     CustomerVisitLocation target,
-    VisitLocationPoint from,
+    EmployeeCheckinLocation from,
   ) {
-    return _visitLocationService.distanceMeters(
+    return _employeeCheckinLocationService.distanceMeters(
       fromLatitude: from.latitude,
       fromLongitude: from.longitude,
       toLatitude: target.latitude,
@@ -3160,7 +3552,7 @@ class AppState with ChangeNotifier {
     if (_activeSalesVisit != null) {
       throw Exception('Selesaikan check-in aktif sebelum memulai yang baru.');
     }
-    final point = await getCurrentVisitLocation();
+    final point = await getCurrentEmployeeCheckinLocation();
     final distance = visitDistanceTo(target, point);
     if (point.accuracy > 50) {
       throw Exception(
@@ -3188,21 +3580,17 @@ class AppState with ChangeNotifier {
       'employee': employee,
     });
     final visit = SalesVisit.fromJson(created);
-    final checkin = await _createEmployeeCheckin(
-      employee: employee,
-      logType: 'IN',
-      time: now,
+    await _saveVisitCheckIn(
+      doctype: 'Sales Visit',
+      name: visit.id,
+      now: now,
       point: point,
-      target: target,
       distance: distance,
       photoPath: photoPath,
     );
-    await _frappeService.updateDocument('Sales Visit', visit.id, {
-      'employee_checkin_in': checkin['name']?.toString() ?? '',
-    });
     final updated = SalesVisit.fromJson(
       await _frappeService.fetchDocument('Sales Visit', visit.id),
-    ).copyWith(checkInTime: checkin['time']?.toString() ?? now);
+    ).copyWith(checkInTime: now);
     _activeSalesVisit = updated;
     _salesVisitCache = List<SalesVisit>.unmodifiable([
       updated,
@@ -3214,7 +3602,7 @@ class AppState with ChangeNotifier {
   }
 
   Future<void> checkOutSalesVisit(String visitId) async {
-    final point = await getCurrentVisitLocation();
+    final point = await getCurrentEmployeeCheckinLocation();
     SalesVisit? activeVisit = _activeSalesVisit?.id == visitId
         ? _activeSalesVisit
         : null;
@@ -3234,32 +3622,29 @@ class AppState with ChangeNotifier {
         'User belum terhubung ke Employee. Isi Employee.user_id di ERPNext.',
       );
     }
-    final checkout = await _createEmployeeCheckin(
-      employee: employee,
-      logType: 'OUT',
-      time: _formatFrappeDateTime(DateTime.now()),
+    final now = _formatFrappeDateTime(DateTime.now());
+    await _saveVisitCheckOut(
+      doctype: 'Sales Visit',
+      name: visitId,
+      now: now,
       point: point,
-      target: null,
-      distance: null,
     );
-    await _frappeService.updateDocument('Sales Visit', visitId, {
-      'employee_checkin_out': checkout['name']?.toString() ?? '',
-    });
-    await _visitLocationService.stopTracking();
     _activeSalesVisit = null;
     _invalidateSalesVisitCache();
     notifyListeners();
   }
 
   Future<List<SalesVisit>> fetchSpgVisits({bool forceRefresh = false}) async {
-    final filters = mobileAccess.isSpg
-        ? [
-            ['owner', '=', _currentUser ?? '__unmapped_spg_user__'],
-          ]
-        : null;
+    final allowed = await _salesAssignedEmployeeIds();
+    if (allowed != null && allowed.isEmpty) return const [];
+    final filters = <List<dynamic>>[
+      if (mobileAccess.isSpg)
+        ['owner', '=', _currentUser ?? '__unmapped_spg_user__'],
+      if (allowed != null) ['employee', 'in', allowed],
+    ];
     final rows = await _fetchVisitRows(
       doctype: 'SPG Visit',
-      filters: filters,
+      filters: filters.isEmpty ? null : filters,
       limit: 300,
       orderBy: 'modified desc, name desc',
       fieldSets: const [
@@ -3296,14 +3681,17 @@ class AppState with ChangeNotifier {
           )
           .toList(),
     );
+    final visible = allowed == null
+        ? visits
+        : visits.where((visit) => allowed.contains(visit.employee)).toList();
     _activeSpgVisit = null;
-    for (final visit in visits) {
+    for (final visit in visible) {
       if (visit.isActive) {
         _activeSpgVisit = visit;
         break;
       }
     }
-    return visits;
+    return visible;
   }
 
   Future<SalesVisit> checkInSpgCustomer({
@@ -3316,7 +3704,7 @@ class AppState with ChangeNotifier {
         'Selesaikan check-in SPG aktif sebelum memulai yang baru.',
       );
     }
-    final point = await getCurrentVisitLocation();
+    final point = await getCurrentEmployeeCheckinLocation();
     final distance = visitDistanceTo(target, point);
     if (point.accuracy > 50) {
       throw Exception(
@@ -3345,29 +3733,25 @@ class AppState with ChangeNotifier {
       ...created,
       'customer_name': created['customer'] ?? customer,
     });
-    final checkin = await _createEmployeeCheckin(
-      employee: employee,
-      logType: 'IN',
-      time: now,
+    await _saveVisitCheckIn(
+      doctype: 'SPG Visit',
+      name: visit.id,
+      now: now,
       point: point,
-      target: target,
       distance: distance,
       photoPath: photoPath,
     );
-    await _frappeService.updateDocument('SPG Visit', visit.id, {
-      'employee_checkin_in': checkin['name']?.toString() ?? '',
-    });
     final updated = SalesVisit.fromJson({
       ...await _frappeService.fetchDocument('SPG Visit', visit.id),
       'customer_name': customer,
-    }).copyWith(checkInTime: checkin['time']?.toString() ?? now);
+    }).copyWith(checkInTime: now);
     _activeSpgVisit = updated;
     notifyListeners();
     return updated;
   }
 
   Future<void> checkOutSpgVisit(String visitId) async {
-    final point = await getCurrentVisitLocation();
+    final point = await getCurrentEmployeeCheckinLocation();
     final activeVisit = _activeSpgVisit?.id == visitId ? _activeSpgVisit : null;
     var employee = activeVisit?.employee.trim().isNotEmpty == true
         ? activeVisit!.employee.trim()
@@ -3381,18 +3765,13 @@ class AppState with ChangeNotifier {
         'User belum terhubung ke Employee melalui field User ID.',
       );
     }
-    final checkout = await _createEmployeeCheckin(
-      employee: employee,
-      logType: 'OUT',
-      time: _formatFrappeDateTime(DateTime.now()),
+    final now = _formatFrappeDateTime(DateTime.now());
+    await _saveVisitCheckOut(
+      doctype: 'SPG Visit',
+      name: visitId,
+      now: now,
       point: point,
-      target: null,
-      distance: null,
     );
-    await _frappeService.updateDocument('SPG Visit', visitId, {
-      'employee_checkin_out': checkout['name']?.toString() ?? '',
-    });
-    await _visitLocationService.stopTracking();
     _activeSpgVisit = null;
     notifyListeners();
   }
@@ -3400,11 +3779,14 @@ class AppState with ChangeNotifier {
   Future<List<Map<String, dynamic>>> fetchSpgDailyActivities({
     bool forceRefresh = false,
   }) async {
+    final allowed = await _salesAssignedEmployeeIds();
+    if (allowed != null && allowed.isEmpty) return const [];
     final filters = <List<dynamic>>[
       if (mobileAccess.isSpg)
         ['owner', '=', _currentUser ?? '__unmapped_spg_user__'],
+      if (allowed != null) ['employee', 'in', allowed],
     ];
-    return _fetchVisitRows(
+    final rows = await _fetchVisitRows(
       doctype: 'SPG Daily Activity',
       fieldSets: const [
         ['name', 'employee', 'customer', 'activity_date', 'notes', 'modified'],
@@ -3416,6 +3798,7 @@ class AppState with ChangeNotifier {
       orderBy: 'activity_date desc, modified desc',
       limit: 100,
     );
+    return _keepAssignedRows(rows, employees: allowed);
   }
 
   Future<Map<String, dynamic>> fetchSpgDailyActivityDetail(String name) {
@@ -3474,122 +3857,319 @@ class AppState with ChangeNotifier {
         .toList();
   }
 
+  Future<SpgAssignmentScope> fetchSpgAssignmentScope({
+    DateTime? from,
+    DateTime? to,
+    bool ignoreDates = false,
+  }) async {
+    if (_isSampleMode) return const SpgAssignmentScope.unrestricted();
+    final rangeFrom = _dateOnly(from ?? DateTime.now());
+    final rangeTo = _dateOnly(to ?? rangeFrom);
+    if (mobileAccess.isSpg) {
+      await _ensureCurrentEmployee();
+      final employee = _currentEmployee?.trim() ?? '';
+      final employeeName =
+          _currentEmployeeProfile['employee_name']?.toString().trim() ?? '';
+      if (employee.isEmpty) {
+        return SpgAssignmentScope(
+          restricted: true,
+          lockEmployee: true,
+          lockedEmployeeName: employeeName,
+          error:
+              'User belum terhubung ke Employee melalui field User ID.',
+        );
+      }
+      final rows = await _loadSpgAssignmentRows();
+      return SpgAssignmentScope(
+        restricted: true,
+        lockEmployee: true,
+        lockedEmployee: employee,
+        lockedEmployeeName: employeeName.isEmpty ? employee : employeeName,
+        rows: rows
+            .where(
+              (row) =>
+                  _assignmentEmployeeMatches(row, employee, employeeName) &&
+                  (ignoreDates || row.overlaps(rangeFrom, rangeTo)),
+            )
+            .toList(),
+      );
+    }
+    if (mobileAccess.isSalesUser) {
+      final salesPerson = (await resolveCurrentSalesIdentity())?.trim() ?? '';
+      if (salesPerson.isEmpty) {
+        return SpgAssignmentScope(
+          restricted: true,
+          lockEmployee: false,
+          error:
+              _salesIdentityError ??
+              'Sales Person untuk user login tidak ditemukan.',
+        );
+      }
+      final rows = await _loadSpgAssignmentRows(salesPerson: salesPerson);
+      return SpgAssignmentScope(
+        restricted: true,
+        lockEmployee: false,
+        rows: rows
+            .where(
+              (row) =>
+                  (row.salesPerson.isEmpty || row.salesPerson == salesPerson) &&
+                  (ignoreDates || row.overlaps(rangeFrom, rangeTo)),
+            )
+            .toList(),
+      );
+    }
+    try {
+      final rows = await _loadSpgAssignmentRows();
+      return SpgAssignmentScope.unrestricted(
+        rows: rows
+            .where((row) => ignoreDates || row.overlaps(rangeFrom, rangeTo))
+            .toList(),
+      );
+    } catch (_) {
+      return const SpgAssignmentScope.unrestricted();
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> fetchSpgEmployeeChoices({
+    String query = '',
+    DateTime? onDate,
+  }) async {
+    if (!mobileAccess.isSalesUser) {
+      return fetchEmployeeOptions(query: query);
+    }
+    final day = onDate ?? DateTime.now();
+    final scope = await fetchSpgAssignmentScope(from: day, to: day);
+    final normalized = query.trim().toLowerCase();
+    final byId = <String, Map<String, dynamic>>{};
+    for (final row in scope.rows) {
+      final label = row.employeeName.trim().isEmpty
+          ? row.employee
+          : row.employeeName;
+      if (normalized.isNotEmpty &&
+          !row.employee.toLowerCase().contains(normalized) &&
+          !label.toLowerCase().contains(normalized)) {
+        continue;
+      }
+      byId[row.employee] = {'name': row.employee, 'employee_name': label};
+    }
+    final choices = byId.values.toList()
+      ..sort(
+        (a, b) => (a['employee_name']?.toString() ?? '').toLowerCase().compareTo(
+          (b['employee_name']?.toString() ?? '').toLowerCase(),
+        ),
+      );
+    return choices;
+  }
+
   Future<List<SpgCustomerOption>> fetchScheduledSpgCustomers({
     String query = '',
     String? employee,
+    DateTime? onDate,
   }) async {
     if (_isSampleMode) {
       return fetchSpgCustomers(query: query);
     }
-
+    final day = onDate ?? DateTime.now();
+    final scope = await fetchSpgAssignmentScope(from: day, to: day);
     var selectedEmployee = employee?.trim() ?? '';
-    if (selectedEmployee.isEmpty && !mobileAccess.canSelectAnyEmployee) {
-      await _ensureCurrentEmployee();
-      selectedEmployee = _currentEmployee?.trim() ?? '';
+    if (selectedEmployee.isEmpty && scope.lockEmployee) {
+      selectedEmployee = scope.lockedEmployee;
     }
-    if (selectedEmployee.isEmpty) return const [];
+    if (scope.restricted &&
+        selectedEmployee.isEmpty &&
+        mobileAccess.isSalesUser) {
+      return const [];
+    }
+    final normalized = query.trim().toLowerCase();
+    final options = <String, SpgCustomerOption>{};
+    for (final row in scope.rows) {
+      if (selectedEmployee.isNotEmpty && row.employee != selectedEmployee) {
+        continue;
+      }
+      if (!row.overlaps(day, day)) continue;
+      final label = row.customerName.trim().isEmpty
+          ? row.customer
+          : row.customerName;
+      if (normalized.isNotEmpty &&
+          !row.customer.toLowerCase().contains(normalized) &&
+          !label.toLowerCase().contains(normalized)) {
+        continue;
+      }
+      options[row.customer] = SpgCustomerOption(id: row.customer, name: label);
+    }
+    return options.values.toList()
+      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+  }
 
-    final today = _formatFrappeDate(DateTime.now());
-    final docs = await _fetchActiveSpgScheduleDocuments(today);
-    if (docs.isEmpty) return const [];
-
-    final customerIds = <String>{};
-    for (final doc in docs) {
-      if (!_spgScheduleHasEmployee(doc, selectedEmployee)) continue;
-      for (final row in _spgScheduleCustomerRows(doc)) {
-        final customer = _firstString(row, const [
-          'customer',
-          'customer_name',
-          'customer_id',
-        ]);
-        if (customer.isNotEmpty) customerIds.add(customer);
+  Future<List<SpgAssignmentRow>> _loadSpgAssignmentRows({
+    String? salesPerson,
+  }) async {
+    Object? lastError;
+    for (final doctype in const [
+      'SPG Assignment',
+      'Field SPG Assignment',
+    ]) {
+      try {
+        final listed = await _fetchResourceWithFieldFallback(
+          doctype: doctype,
+          fields: const [
+            'name',
+            'sales_person',
+            'period',
+            'docstatus',
+            'modified',
+          ],
+          filters: [
+            ['docstatus', '=', 1],
+            if (salesPerson != null && salesPerson.trim().isNotEmpty)
+              ['sales_person', '=', salesPerson.trim()],
+          ],
+          orderBy: 'modified desc',
+          limit: 100,
+        );
+        final names = listed
+            .map((row) => row['name']?.toString().trim() ?? '')
+            .where((name) => name.isNotEmpty)
+            .toList();
+        if (names.isEmpty) return const [];
+        final docs = await Future.wait(
+          names.map((name) async {
+            try {
+              return await _frappeService.fetchDocument(doctype, name);
+            } catch (_) {
+              return const <String, dynamic>{};
+            }
+          }),
+        );
+        return _rowsFromAssignmentDocs(docs);
+      } catch (error) {
+        lastError = error;
       }
     }
-    if (customerIds.isEmpty) return const [];
-
-    final normalized = query.trim();
-    final rows = await _fetchResourceWithFieldFallback(
-      doctype: 'Customer',
-      fields: const ['name', 'customer_name', 'primary_address'],
-      filters: [
-        ['name', 'in', customerIds.toList()],
-      ],
-      orFilters: normalized.isEmpty
-          ? null
-          : [
-              ['name', 'like', '%$normalized%'],
-              ['customer_name', 'like', '%$normalized%'],
-            ],
-      orderBy: 'customer_name asc, name asc',
-      limit: customerIds.length,
-    );
-
-    final options =
-        rows
-            .map((row) => SpgCustomerOption.fromJson(row))
-            .where((customer) => customer.id.trim().isNotEmpty)
-            .toList()
-          ..sort(
-            (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
-          );
-    return options;
+    throw lastError ?? Exception('SPG Assignment tidak dapat dibaca.');
   }
 
-  Future<List<Map<String, dynamic>>> _fetchActiveSpgScheduleDocuments(
-    String today,
+  Future<List<SpgAssignmentRow>> _rowsFromAssignmentDocs(
+    List<Map<String, dynamic>> docs,
   ) async {
-    Future<List<Map<String, dynamic>>> fetchScheduleRows({
-      List<List<dynamic>>? filters,
-    }) {
-      return _fetchResourceWithFieldFallback(
-        doctype: 'SPG Schedule',
-        fields: const ['name', 'start_date', 'end_date', 'modified'],
-        filters: filters,
-        orderBy: 'modified desc',
-        limit: 100,
+    final parsed = <SpgAssignmentRow>[];
+    for (final doc in docs) {
+      if (doc.isEmpty) continue;
+      final status = int.tryParse(doc['docstatus']?.toString() ?? '') ?? 0;
+      if (status != 1) continue;
+      final salesPerson = _firstString(doc, const [
+        'sales_person',
+        'sales_person_name',
+      ]);
+      for (final row in _assignmentChildRows(doc)) {
+        final employee = _firstString(row, const [
+          'spg',
+          'employee',
+          'employee_id',
+        ]);
+        final customer = _firstString(row, const ['customer', 'customer_id']);
+        if (employee.isEmpty || customer.isEmpty) continue;
+        final customerName = _firstString(row, const ['customer_name']);
+        parsed.add(
+          SpgAssignmentRow(
+            salesPerson: salesPerson,
+            employee: employee,
+            employeeName: _firstString(row, const [
+              'spg_name',
+              'employee_name',
+            ]),
+            customer: customer,
+            customerName: customerName.isEmpty ? customer : customerName,
+            start: _parseLooseDate(
+              _firstString(row, const ['start_date', 'from_date']),
+            ),
+            end: _parseLooseDate(
+              _firstString(row, const ['end_date', 'to_date']),
+            ),
+          ),
+        );
+      }
+    }
+    final missing = parsed
+        .where((row) => row.employeeName.trim().isEmpty)
+        .map((row) => row.employee)
+        .toSet()
+        .toList();
+    if (missing.isEmpty) return parsed;
+    try {
+      final employees = await _fetchResourceWithFieldFallback(
+        doctype: 'Employee',
+        fields: const ['name', 'employee_name'],
+        filters: [
+          ['name', 'in', missing],
+        ],
+        orderBy: 'name asc',
+        limit: missing.length,
       );
+      final names = <String, String>{
+        for (final row in employees)
+          if ((row['name']?.toString().trim() ?? '').isNotEmpty)
+            row['name'].toString(): row['employee_name']?.toString().trim() ?? '',
+      };
+      return [
+        for (final row in parsed)
+          SpgAssignmentRow(
+            salesPerson: row.salesPerson,
+            employee: row.employee,
+            employeeName: row.employeeName.trim().isNotEmpty
+                ? row.employeeName
+                : (names[row.employee] ?? ''),
+            customer: row.customer,
+            customerName: row.customerName,
+            start: row.start,
+            end: row.end,
+          ),
+      ];
+    } catch (_) {
+      return parsed;
     }
-
-    var schedules = await fetchScheduleRows(
-      filters: [
-        ['start_date', '<=', today],
-        ['end_date', '>=', today],
-      ],
-    );
-    if (schedules.isEmpty) {
-      schedules = await fetchScheduleRows();
-    }
-
-    final scheduleNames = schedules
-        .where((row) => _spgScheduleDateMatches(row, today))
-        .map((row) => row['name']?.toString().trim() ?? '')
-        .where((name) => name.isNotEmpty)
-        .toList();
-    if (scheduleNames.isEmpty) return const [];
-
-    final docs = await Future.wait(
-      scheduleNames.map((name) async {
-        try {
-          return await _frappeService.fetchDocument('SPG Schedule', name);
-        } catch (_) {
-          return const <String, dynamic>{};
-        }
-      }),
-    );
-    return docs
-        .where((doc) => doc.isNotEmpty && _spgScheduleDateMatches(doc, today))
-        .toList();
   }
 
-  bool _spgScheduleDateMatches(Map<String, dynamic> doc, String today) {
-    final todayDate = _parseLooseDate(today);
-    final start = _parseLooseDate(doc['start_date']?.toString() ?? '');
-    final end = _parseLooseDate(doc['end_date']?.toString() ?? '');
-    if (todayDate == null) return true;
-    if (start != null && todayDate.isBefore(start)) return false;
-    if (end != null && todayDate.isAfter(end)) return false;
-    return true;
+  bool _assignmentEmployeeMatches(
+    SpgAssignmentRow row,
+    String employee,
+    String employeeName,
+  ) {
+    if (row.employee == employee) return true;
+    if (employeeName.isNotEmpty && row.employee == employeeName) return true;
+    if (employeeName.isNotEmpty && row.employeeName == employeeName) {
+      return true;
+    }
+    return false;
   }
+
+  List<Map<String, dynamic>> _assignmentChildRows(Map<String, dynamic> doc) {
+    final preferred = _firstTable(doc, const [
+      'spg_details',
+      'spg_detail',
+      'details',
+      'assignment_details',
+    ]);
+    if (preferred.any(_looksLikeAssignmentRow)) return preferred;
+    for (final value in doc.values) {
+      if (value is! List) continue;
+      final rows = value
+          .whereType<Map>()
+          .map((row) => Map<String, dynamic>.from(row))
+          .toList();
+      if (rows.any(_looksLikeAssignmentRow)) return rows;
+    }
+    return const [];
+  }
+
+  bool _looksLikeAssignmentRow(Map<String, dynamic> row) {
+    final employee = _firstString(row, const ['spg', 'employee', 'employee_id']);
+    final customer = _firstString(row, const ['customer', 'customer_id']);
+    return employee.isNotEmpty && customer.isNotEmpty;
+  }
+
+  DateTime _dateOnly(DateTime value) =>
+      DateTime(value.year, value.month, value.day);
 
   DateTime? _parseLooseDate(String value) {
     final trimmed = value.trim();
@@ -3616,59 +4196,64 @@ class AppState with ChangeNotifier {
   Future<void> _ensureSpgCustomerAssigned({
     required String customer,
     required String employee,
+    DateTime? onDate,
   }) async {
     final assignedCustomers = await fetchScheduledSpgCustomers(
       employee: employee,
+      onDate: onDate,
     );
     final exists = assignedCustomers.any((option) => option.id == customer);
     if (!exists) {
       throw Exception(
-        'Customer tidak ada di SPG Schedule aktif untuk employee ini.',
+        'Customer tidak ada di SPG Assignment untuk employee ini.',
       );
     }
   }
 
-  bool _spgScheduleHasEmployee(Map<String, dynamic> doc, String employee) {
-    for (final row in _spgScheduleEmployeeRows(doc)) {
-      final rowEmployee = _firstString(row, const [
-        'employee',
-        'employe',
-        'employe_name',
-        'employee_name',
-        'spg',
-        'employee_id',
-      ]);
-      if (rowEmployee == employee) return true;
-    }
-    return false;
+  Future<List<String>?> _salesAssignedEmployeeIds() async {
+    if (!mobileAccess.isSalesUser) return null;
+    final scope = await fetchSpgAssignmentScope(ignoreDates: true);
+    return scope.rows.map((row) => row.employee).toSet().toList();
   }
 
-  List<Map<String, dynamic>> _spgScheduleCustomerRows(
-    Map<String, dynamic> doc,
-  ) {
-    return _firstTable(doc, const [
-      'table_bffa',
-      'customer_detail',
-      'customer_details',
-      'customers',
-      'customer_list',
-      'customer_table',
-    ]);
-  }
-
-  List<Map<String, dynamic>> _spgScheduleEmployeeRows(
-    Map<String, dynamic> doc,
-  ) {
-    return _firstTable(doc, const [
-      'table_cylv',
-      'spg',
-      'employee',
-      'employees',
-      'employee_detail',
-      'employee_details',
-      'spg_detail',
-      'spg_details',
-    ]);
+  List<Map<String, dynamic>> _keepAssignedRows(
+    List<Map<String, dynamic>> rows, {
+    String? employee,
+    List<String>? employees,
+    String? customer,
+    int? docstatus,
+    String dateField = '',
+    DateTime? from,
+    DateTime? to,
+  }) {
+    final employeeFilter = employee?.trim() ?? '';
+    final customerFilter = customer?.trim() ?? '';
+    final fromKey = from == null ? '' : _formatFrappeDate(from);
+    final toKey = to == null ? '' : _formatFrappeDate(to);
+    return rows.where((row) {
+      final rowEmployee = row['employee']?.toString().trim() ?? '';
+      if (employeeFilter.isNotEmpty &&
+          rowEmployee.isNotEmpty &&
+          rowEmployee != employeeFilter) {
+        return false;
+      }
+      if (employees != null && !employees.contains(rowEmployee)) return false;
+      final rowCustomer = row['customer']?.toString().trim() ?? '';
+      if (customerFilter.isNotEmpty && rowCustomer != customerFilter) {
+        return false;
+      }
+      if (docstatus != null) {
+        final status = int.tryParse(row['docstatus']?.toString() ?? '');
+        if (status != docstatus) return false;
+      }
+      if (dateField.isNotEmpty && (fromKey.isNotEmpty || toKey.isNotEmpty)) {
+        final raw = row[dateField]?.toString() ?? '';
+        final dayText = raw.length >= 10 ? raw.substring(0, 10) : raw;
+        if (fromKey.isNotEmpty && dayText.compareTo(fromKey) < 0) return false;
+        if (toKey.isNotEmpty && dayText.compareTo(toKey) > 0) return false;
+      }
+      return true;
+    }).toList();
   }
 
   List<Map<String, dynamic>> _firstTable(
@@ -3699,18 +4284,19 @@ class AppState with ChangeNotifier {
     required String customer,
     required List<String> photoPaths,
     String? employee,
+    DateTime? activityDate,
     String notes = '',
   }) async {
-    var selectedEmployee = employee?.trim() ?? _currentEmployee?.trim() ?? '';
-    if (selectedEmployee.isEmpty && !mobileAccess.canSelectAnyEmployee) {
+    var selectedEmployee = employee?.trim() ?? '';
+    if (selectedEmployee.isEmpty && mobileAccess.isSpg) {
       await _ensureCurrentEmployee();
       selectedEmployee = _currentEmployee?.trim() ?? '';
     }
     if (selectedEmployee.isEmpty) {
       throw Exception(
-        mobileAccess.canSelectAnyEmployee
-            ? 'Employee wajib dipilih.'
-            : 'User belum terhubung ke Employee melalui field User ID.',
+        mobileAccess.isSpg
+            ? 'User belum terhubung ke Employee melalui field User ID.'
+            : 'Employee wajib dipilih.',
       );
     }
     if (customer.trim().isEmpty) {
@@ -3719,15 +4305,32 @@ class AppState with ChangeNotifier {
     if (photoPaths.isEmpty) {
       throw Exception('Minimal 1 foto aktivitas wajib diambil.');
     }
-    await _ensureSpgCustomerAssigned(
-      customer: customer.trim(),
-      employee: selectedEmployee,
+    final selectedDay = activityDate ?? DateTime.now();
+    final activityDay = DateTime(
+      selectedDay.year,
+      selectedDay.month,
+      selectedDay.day,
     );
-    final today = _formatFrappeDate(DateTime.now());
+    if (mobileAccess.isSpg || mobileAccess.isSalesUser) {
+      await _ensureSpgCustomerAssigned(
+        customer: customer.trim(),
+        employee: selectedEmployee,
+        onDate: activityDay,
+      );
+    }
+    final now = DateTime.now();
+    final photoStamp = DateTime(
+      activityDay.year,
+      activityDay.month,
+      activityDay.day,
+      now.hour,
+      now.minute,
+      now.second,
+    );
     final created = await _frappeService.createDocument('SPG Daily Activity', {
       'employee': selectedEmployee,
       'customer': customer.trim(),
-      'activity_date': today,
+      'activity_date': _formatFrappeDate(activityDay),
       if (notes.trim().isNotEmpty) 'notes': notes.trim(),
     });
     final name = created['name']?.toString() ?? '';
@@ -3745,7 +4348,7 @@ class AppState with ChangeNotifier {
       rows.add({
         'photo': fileUrl,
         'description': notes.trim(),
-        'photo_time': _formatFrappeDateTime(DateTime.now()),
+        'photo_time': _formatFrappeDateTime(photoStamp),
       });
     }
     if (rows.isNotEmpty) {
@@ -3756,15 +4359,43 @@ class AppState with ChangeNotifier {
     return _frappeService.fetchDocument('SPG Daily Activity', name);
   }
 
-  Future<List<Map<String, dynamic>>> fetchSpgDailyReports() {
+  Future<List<Map<String, dynamic>>> fetchSpgDailyReports({
+    DateTime? from,
+    DateTime? to,
+    String? employee,
+    String? customer,
+    int? docstatus,
+  }) async {
+    var employeeFilter = employee?.trim() ?? '';
+    List<String>? employeeIn;
+    if (mobileAccess.isSpg) {
+      await _ensureCurrentEmployee();
+      employeeFilter = _currentEmployee?.trim() ?? employeeFilter;
+    } else if (mobileAccess.isSalesUser) {
+      final allowed = await _salesAssignedEmployeeIds() ?? const <String>[];
+      if (employeeFilter.isNotEmpty) {
+        if (!allowed.contains(employeeFilter)) return const [];
+      } else if (allowed.isEmpty) {
+        return const [];
+      } else {
+        employeeIn = allowed;
+        employeeFilter = '';
+      }
+    }
     final filters = <List<dynamic>>[
       if (mobileAccess.isSpg)
         ['owner', '=', _currentUser ?? '__unmapped_spg_user__'],
+      if (from != null) ['report_date', '>=', _formatFrappeDate(from)],
+      if (to != null) ['report_date', '<=', _formatFrappeDate(to)],
+      if (employeeFilter.isNotEmpty) ['employee', '=', employeeFilter],
+      if (employeeIn != null) ['employee', 'in', employeeIn],
+      if ((customer?.trim() ?? '').isNotEmpty) ['customer', '=', customer!.trim()],
+      if (docstatus != null) ['docstatus', '=', docstatus],
     ];
-    return _fetchVisitRows(
+    final rows = await _fetchVisitRows(
       doctype: 'SPG Daily Report',
       fieldSets: const [
-        ['name', 'employee', 'customer', 'report_date', 'notes', 'modified'],
+        ['name', 'employee', 'customer', 'report_date', 'notes', 'docstatus', 'modified'],
         ['name', 'employee', 'customer', 'report_date', 'modified'],
         ['name', 'modified'],
         ['name'],
@@ -3772,6 +4403,16 @@ class AppState with ChangeNotifier {
       filters: filters.isEmpty ? null : filters,
       orderBy: 'report_date desc, modified desc',
       limit: 100,
+    );
+    return _keepAssignedRows(
+      rows,
+      employee: employeeFilter,
+      employees: employeeIn,
+      customer: customer,
+      docstatus: docstatus,
+      dateField: 'report_date',
+      from: from,
+      to: to,
     );
   }
 
@@ -3783,54 +4424,160 @@ class AppState with ChangeNotifier {
     return fetchSellableItems(query: query);
   }
 
+  Future<List<String>> fetchStoreTargetItemGroups({
+    required String customer,
+    DateTime? onDate,
+  }) async {
+    final selectedCustomer = customer.trim();
+    if (selectedCustomer.isEmpty) return const [];
+    await _frappeService.ensureLoggedIn();
+    final rows = await _frappeService.fetchResource(
+      'Store Target By SPG',
+      fields: const ['name', 'customer', 'period', 'docstatus', 'modified'],
+      filters: [
+        ['customer', '=', selectedCustomer],
+        ['docstatus', '=', 1],
+      ],
+      orderBy: 'modified desc',
+      limit: 24,
+    );
+    if (rows.isEmpty) return const [];
+    final day = onDate ?? DateTime.now();
+    Map<String, dynamic>? chosen;
+    for (final row in rows) {
+      final period = DateTime.tryParse('${row['period']}');
+      if (period != null && period.year == day.year && period.month == day.month) {
+        chosen = row;
+        break;
+      }
+    }
+    chosen ??= rows.first;
+    final name = chosen['name']?.toString().trim() ?? '';
+    if (name.isEmpty) return const [];
+    final doc = await _frappeService.fetchDocument('Store Target By SPG', name);
+    final groups = <String>{};
+    for (final value in doc.values) {
+      if (value is! List) continue;
+      for (final raw in value.whereType<Map>()) {
+        final group = raw['item_group']?.toString().trim() ?? '';
+        if (group.isNotEmpty) groups.add(group);
+      }
+    }
+    final sorted = groups.toList()..sort();
+    return sorted;
+  }
+
   Future<Map<String, dynamic>> createSpgDailyReport({
     required String customer,
     required List<Map<String, dynamic>> sellingItems,
     String? employee,
+    DateTime? reportDate,
     String notes = '',
   }) async {
-    var selectedEmployee = employee?.trim() ?? _currentEmployee?.trim() ?? '';
-    if (selectedEmployee.isEmpty && !mobileAccess.canSelectAnyEmployee) {
+    final payload = await _spgDailyReportPayload(
+      customer: customer,
+      sellingItems: sellingItems,
+      employee: employee,
+      reportDate: reportDate,
+      notes: notes,
+    );
+    return _frappeService.createDocument('SPG Daily Report', payload);
+  }
+
+  Future<void> updateSpgDailyReport({
+    required String name,
+    required String customer,
+    required List<Map<String, dynamic>> sellingItems,
+    String? employee,
+    DateTime? reportDate,
+    String notes = '',
+  }) async {
+    final id = name.trim();
+    if (id.isEmpty) throw Exception('Report Selling tidak valid.');
+    final payload = await _spgDailyReportPayload(
+      customer: customer,
+      sellingItems: sellingItems,
+      employee: employee,
+      reportDate: reportDate,
+      notes: notes,
+      parent: id,
+    );
+    await _frappeService.updateDocument('SPG Daily Report', id, payload);
+  }
+
+  Future<Map<String, dynamic>> submitSpgDailyReport(String name) {
+    final id = name.trim();
+    if (id.isEmpty) throw Exception('Report Selling tidak valid.');
+    return _frappeService.submitDocument('SPG Daily Report', id);
+  }
+
+  Future<Map<String, dynamic>> _spgDailyReportPayload({
+    required String customer,
+    required List<Map<String, dynamic>> sellingItems,
+    String? employee,
+    DateTime? reportDate,
+    String notes = '',
+    String? parent,
+  }) async {
+    var selectedEmployee = employee?.trim() ?? '';
+    if (selectedEmployee.isEmpty && mobileAccess.isSpg) {
       await _ensureCurrentEmployee();
       selectedEmployee = _currentEmployee?.trim() ?? '';
     }
     if (selectedEmployee.isEmpty) {
       throw Exception(
-        mobileAccess.canSelectAnyEmployee
-            ? 'Employee wajib dipilih.'
-            : 'User belum terhubung ke Employee melalui field User ID.',
+        mobileAccess.isSpg
+            ? 'User belum terhubung ke Employee melalui field User ID.'
+            : 'Employee wajib dipilih.',
       );
     }
     if (customer.trim().isEmpty) {
       throw Exception('Customer wajib dipilih.');
     }
-    await _ensureSpgCustomerAssigned(
-      customer: customer.trim(),
-      employee: selectedEmployee,
-    );
+    final reportDay = reportDate ?? DateTime.now();
+    if (mobileAccess.isSpg || mobileAccess.isSalesUser) {
+      await _ensureSpgCustomerAssigned(
+        customer: customer.trim(),
+        employee: selectedEmployee,
+        onDate: reportDay,
+      );
+    }
     final rows = sellingItems
-        .where((row) => row['item']?.toString().trim().isNotEmpty == true)
+        .where(
+          (row) =>
+              row['item_group']?.toString().trim().isNotEmpty == true ||
+              row['item']?.toString().trim().isNotEmpty == true,
+        )
         .map(
           (row) => {
-            'item': row['item']?.toString().trim() ?? '',
+            'item_group': row['item_group']?.toString().trim().isNotEmpty == true
+                ? row['item_group']?.toString().trim()
+                : row['item']?.toString().trim() ?? '',
+            'item': row['item_group']?.toString().trim().isNotEmpty == true
+                ? row['item_group']?.toString().trim()
+                : row['item']?.toString().trim() ?? '',
             'uom': row['uom']?.toString().trim() ?? '',
             'opening_stock': NumParse.asDouble(row['opening_stock']),
             'closing_stock': NumParse.asDouble(row['closing_stock']),
             'sell_out': NumParse.asDouble(row['sell_out']),
+            if ((parent ?? '').isNotEmpty) ...{
+              'parent': parent,
+              'parenttype': 'SPG Daily Report',
+              'parentfield': 'selling_items',
+            },
           },
         )
         .toList();
     if (rows.isEmpty) {
       throw Exception('Minimal 1 item selling wajib diisi.');
     }
-    final payload = {
+    return {
       'employee': selectedEmployee,
       'customer': customer.trim(),
-      'report_date': _formatFrappeDate(DateTime.now()),
+      'report_date': _formatFrappeDate(reportDate ?? DateTime.now()),
       'selling_items': rows,
-      if (notes.trim().isNotEmpty) 'notes': notes.trim(),
+      'notes': notes.trim(),
     };
-    return _frappeService.createDocument('SPG Daily Report', payload);
   }
 
   Future<List<Map<String, dynamic>>> _fetchVisitRows({
@@ -3866,38 +4613,288 @@ class AppState with ChangeNotifier {
     throw lastError ?? Exception('Gagal membaca $doctype.');
   }
 
+  Future<void> _saveVisitCheckIn({
+    required String doctype,
+    required String name,
+    required String now,
+    required EmployeeCheckinLocation point,
+    required double distance,
+    required String photoPath,
+  }) async {
+    final fields = <String, dynamic>{
+      'check_in_time': now,
+      'check_in_latitude': point.latitude,
+      'check_in_longitude': point.longitude,
+      'check_in_distance': distance,
+      'status': 'Checked In',
+    };
+    try {
+      await _frappeService.updateDocument(doctype, name, fields);
+    } catch (_) {
+      await _frappeService.updateDocument(doctype, name, {
+        'check_in_time': now,
+      });
+    }
+    if (photoPath.trim().isNotEmpty) {
+      await uploadAttachment(
+        doctype: doctype,
+        documentName: name,
+        filePath: photoPath,
+      );
+    }
+  }
+
+  Future<void> _saveVisitCheckOut({
+    required String doctype,
+    required String name,
+    required String now,
+    required EmployeeCheckinLocation point,
+  }) async {
+    final fields = <String, dynamic>{
+      'check_out_time': now,
+      'check_out_latitude': point.latitude,
+      'check_out_longitude': point.longitude,
+      'status': 'Checked Out',
+    };
+    try {
+      await _frappeService.updateDocument(doctype, name, fields);
+    } catch (_) {
+      await _frappeService.updateDocument(doctype, name, {
+        'check_out_time': now,
+      });
+    }
+  }
+
   Future<Map<String, dynamic>> _createEmployeeCheckin({
     required String employee,
     required String logType,
     required String time,
-    required VisitLocationPoint point,
-    required CustomerVisitLocation? target,
-    required double? distance,
+    required EmployeeCheckinLocation point,
     String? photoPath,
   }) async {
-    final locationText = [
-      point.latitude.toStringAsFixed(6),
-      point.longitude.toStringAsFixed(6),
-      'accuracy ${point.accuracy.toStringAsFixed(0)}m',
-      if (target != null && distance != null)
-        'distance ${distance.toStringAsFixed(0)}m',
-    ].join(', ');
-    final created = await _frappeService.createDocument('Employee Checkin', {
+    final locationText =
+        '${point.latitude.toStringAsFixed(6)}, ${point.longitude.toStringAsFixed(6)}';
+    final payload = <String, dynamic>{
       'employee': employee,
       'time': time,
       'log_type': logType,
       'device_id': locationText,
       'skip_auto_attendance': 0,
-    });
+      'latitude': point.latitude,
+      'longitude': point.longitude,
+    };
+    Map<String, dynamic> created;
+    try {
+      created = await _frappeService.createDocument('Employee Checkin', payload);
+    } catch (error) {
+      final text = error.toString();
+      if (!text.contains('Field not permitted') &&
+          !text.contains('Unknown column')) {
+        rethrow;
+      }
+      payload.remove('latitude');
+      payload.remove('longitude');
+      created = await _frappeService.createDocument('Employee Checkin', payload);
+    }
     final name = created['name']?.toString() ?? '';
-    if (name.isNotEmpty && photoPath?.trim().isNotEmpty == true) {
-      await uploadAttachment(
-        doctype: 'Employee Checkin',
-        documentName: name,
-        filePath: photoPath!,
-      );
+    if (name.isEmpty || photoPath?.trim().isEmpty == true) {
+      return created;
+    }
+    final uploaded = await _frappeService.uploadFile(
+      filePath: photoPath!,
+      doctype: 'Employee Checkin',
+      documentName: name,
+      fieldname: 'attendance_image',
+    );
+    final fileUrl = uploaded['file_url']?.toString().trim() ?? '';
+    if (fileUrl.isEmpty) return created;
+    try {
+      await _frappeService.updateDocument('Employee Checkin', name, {
+        'attendance_image': fileUrl,
+      });
+    } catch (_) {
+      // File already attached; fieldname may differ on some sites.
     }
     return created;
+  }
+
+  Future<EmployeeAttendanceSnapshot> fetchTodayEmployeeAttendance() async {
+    if (_isSampleMode) {
+      return EmployeeAttendanceSnapshot(
+        employee: _currentEmployee ?? 'EMP-SAMPLE-001',
+        employeeName:
+            _currentEmployeeProfile['employee_name']?.toString() ?? 'Sample',
+        lastLogType: _sampleAttendanceLogType,
+        lastInTime: _sampleAttendanceInTime,
+        lastOutTime: _sampleAttendanceOutTime,
+      );
+    }
+
+    Map<String, dynamic> profile;
+    try {
+      profile = await _ensureCurrentEmployee();
+    } catch (_) {
+      return const EmployeeAttendanceSnapshot();
+    }
+    final employee = _currentEmployee?.trim() ?? '';
+    if (employee.isEmpty) {
+      return const EmployeeAttendanceSnapshot();
+    }
+
+    final start = '${_formatFrappeDate(DateTime.now())} 00:00:00';
+    List<Map<String, dynamic>> rows;
+    try {
+      rows = await _frappeService.fetchResource(
+        'Employee Checkin',
+        fields: const ['name', 'time', 'log_type', 'employee'],
+        filters: [
+          ['employee', '=', employee],
+          ['time', '>=', start],
+        ],
+        orderBy: 'time desc',
+        limit: 50,
+      );
+    } catch (_) {
+      rows = await _frappeService.fetchResource(
+        'Employee Checkin',
+        fields: const ['name', 'time', 'log_type'],
+        filters: [
+          ['employee', '=', employee],
+          ['time', '>=', start],
+        ],
+        orderBy: 'time desc',
+        limit: 50,
+      );
+    }
+
+    String lastLogType = '';
+    String lastInTime = '';
+    String lastOutTime = '';
+    for (final row in rows) {
+      final logType = row['log_type']?.toString().trim().toUpperCase() ?? '';
+      final time = row['time']?.toString() ?? '';
+      if (lastLogType.isEmpty && (logType == 'IN' || logType == 'OUT')) {
+        lastLogType = logType;
+      }
+      if (logType == 'IN' && lastInTime.isEmpty) lastInTime = time;
+      if (logType == 'OUT' && lastOutTime.isEmpty) lastOutTime = time;
+      if (lastInTime.isNotEmpty && lastOutTime.isNotEmpty && lastLogType.isNotEmpty) {
+        break;
+      }
+    }
+
+    return EmployeeAttendanceSnapshot(
+      employee: employee,
+      employeeName: profile['employee_name']?.toString() ?? '',
+      lastLogType: lastLogType,
+      lastInTime: lastInTime,
+      lastOutTime: lastOutTime,
+    );
+  }
+
+  Future<List<EmployeeCheckinLog>> fetchTodayEmployeeCheckinLogs() async {
+    if (_isSampleMode) {
+      final logs = <EmployeeCheckinLog>[];
+      if (_sampleAttendanceInTime.isNotEmpty) {
+        logs.add(
+          EmployeeCheckinLog(
+            id: 'CHKIN-SAMPLE',
+            logType: 'IN',
+            time: _sampleAttendanceInTime,
+          ),
+        );
+      }
+      if (_sampleAttendanceOutTime.isNotEmpty) {
+        logs.add(
+          EmployeeCheckinLog(
+            id: 'CHKOUT-SAMPLE',
+            logType: 'OUT',
+            time: _sampleAttendanceOutTime,
+          ),
+        );
+      }
+      logs.sort((a, b) => b.time.compareTo(a.time));
+      return logs;
+    }
+
+    await _ensureCurrentEmployee();
+    final employee = _currentEmployee?.trim() ?? '';
+    if (employee.isEmpty) return const [];
+
+    final start = '${_formatFrappeDate(DateTime.now())} 00:00:00';
+    List<Map<String, dynamic>> rows;
+    try {
+      rows = await _frappeService.fetchResource(
+        'Employee Checkin',
+        fields: const ['name', 'time', 'log_type', 'latitude', 'longitude'],
+        filters: [
+          ['employee', '=', employee],
+          ['time', '>=', start],
+        ],
+        orderBy: 'time desc',
+        limit: 50,
+      );
+    } catch (_) {
+      rows = await _frappeService.fetchResource(
+        'Employee Checkin',
+        fields: const ['name', 'time', 'log_type'],
+        filters: [
+          ['employee', '=', employee],
+          ['time', '>=', start],
+        ],
+        orderBy: 'time desc',
+        limit: 50,
+      );
+    }
+    return rows.map(EmployeeCheckinLog.fromJson).toList();
+  }
+
+  String _sampleAttendanceLogType = '';
+  String _sampleAttendanceInTime = '';
+  String _sampleAttendanceOutTime = '';
+
+  Future<EmployeeAttendanceSnapshot> punchEmployeeAttendance({
+    required String logType,
+    required String photoPath,
+  }) async {
+    final type = logType.trim().toUpperCase();
+    if (type != 'IN' && type != 'OUT') {
+      throw Exception('Tipe absensi tidak valid.');
+    }
+    if (photoPath.trim().isEmpty) {
+      throw Exception('Foto kamera depan wajib untuk Employee Checkin.');
+    }
+
+    if (_isSampleMode) {
+      final now = _formatFrappeDateTime(DateTime.now());
+      _sampleAttendanceLogType = type;
+      if (type == 'IN') {
+        _sampleAttendanceInTime = now;
+      } else {
+        _sampleAttendanceOutTime = now;
+      }
+      notifyListeners();
+      return fetchTodayEmployeeAttendance();
+    }
+
+    await _ensureCurrentEmployee();
+    final employee = _currentEmployee?.trim() ?? '';
+    if (employee.isEmpty) {
+      throw Exception(
+        'User belum terhubung ke Employee. Isi Employee.user_id di ERPNext.',
+      );
+    }
+
+    final point = await getCurrentEmployeeCheckinLocation();
+    await _createEmployeeCheckin(
+      employee: employee,
+      logType: type,
+      time: _formatFrappeDateTime(DateTime.now()),
+      point: point,
+      photoPath: photoPath,
+    );
+    notifyListeners();
+    return fetchTodayEmployeeAttendance();
   }
 
   String _formatFrappeDateTime(DateTime value) {
@@ -4311,6 +5308,7 @@ class AppState with ChangeNotifier {
     String? currency,
     String? warehouse,
     String? customerGroup,
+    String? uom,
     DateTime? transactionDate,
     double qty = 1,
     bool ignorePricingRule = false,
@@ -4335,6 +5333,7 @@ class AppState with ChangeNotifier {
           priceList: priceList,
           currency: currency,
           customerGroup: customerGroup,
+          uom: uom,
           ignorePricingRule: ignorePricingRule,
         );
       } catch (_) {}
@@ -4344,6 +5343,7 @@ class AppState with ChangeNotifier {
       ['selling', '=', 1],
       if (priceList != null && priceList.isNotEmpty)
         ['price_list', '=', priceList],
+      if (uom != null && uom.trim().isNotEmpty) ['uom', '=', uom.trim()],
     ];
     List<Map<String, dynamic>> prices;
     try {
@@ -4788,69 +5788,6 @@ class AppState with ChangeNotifier {
     );
   }
 
-  Future<VisitLocationPoint> recordDeliveryDriverLocation(
-    DeliveryNote deliveryNote,
-  ) async {
-    final point = await _visitLocationService.currentPosition();
-    await _saveDeliveryTrackingPoint(deliveryNote, point);
-    _latestDeliveryTrackingNote = deliveryNote.id;
-    _latestDeliveryDriverLocation = point;
-    notifyListeners();
-    return point;
-  }
-
-  Future<VisitLocationPoint> startDeliveryDriverTracking(
-    DeliveryNote deliveryNote,
-  ) async {
-    if (_activeSalesVisit != null || _activeSpgVisit != null) {
-      throw Exception('Selesaikan check-in aktif sebelum tracking driver.');
-    }
-    if (_activeDeliveryTrackingNote != null &&
-        _activeDeliveryTrackingNote != deliveryNote.id) {
-      throw Exception(
-        'Selesaikan tracking ${_activeDeliveryTrackingNote!} sebelum memulai yang baru.',
-      );
-    }
-
-    final firstPoint = await recordDeliveryDriverLocation(deliveryNote);
-    _activeDeliveryTrackingNote = deliveryNote.id;
-    notifyListeners();
-    await _visitLocationService.startTracking(
-      (point) async {
-        _latestDeliveryTrackingNote = deliveryNote.id;
-        _latestDeliveryDriverLocation = point;
-        notifyListeners();
-        await _saveDeliveryTrackingPoint(deliveryNote, point);
-      },
-      notificationTitle: 'Tracking driver aktif',
-      notificationText: '$appDisplayName mencatat lokasi driver tiap 5 menit.',
-      queueFailedPoints: false,
-      queueScope: '${_frappeService.baseUrl.trim()}::${_currentUser ?? ''}',
-    );
-    return firstPoint;
-  }
-
-  Future<void> stopDeliveryDriverTracking() async {
-    await _visitLocationService.stopTracking();
-    _activeDeliveryTrackingNote = null;
-    notifyListeners();
-  }
-
-  Future<void> _saveDeliveryTrackingPoint(
-    DeliveryNote deliveryNote,
-    VisitLocationPoint point,
-  ) async {
-    await _frappeService.createDocument('Delivery Tracking Point', {
-      'delivery_note': deliveryNote.id,
-      'customer': deliveryNote.customer,
-      if (_currentUser?.isNotEmpty == true) 'driver': _currentUser,
-      'captured_at': point.capturedAt.toIso8601String(),
-      'latitude': point.latitude,
-      'longitude': point.longitude,
-      'accuracy': point.accuracy,
-    });
-  }
-
   Future<List<DeliveryActivityLog>> fetchDeliveryActivityLogs(
     String deliveryNoteId,
   ) async {
@@ -4882,9 +5819,9 @@ class AppState with ChangeNotifier {
     required String activityStatus,
     String notes = '',
   }) async {
-    VisitLocationPoint? point;
+    EmployeeCheckinLocation? point;
     try {
-      point = await _visitLocationService.currentPosition();
+      point = await _employeeCheckinLocationService.currentPosition();
     } catch (_) {
       point = null;
     }
@@ -4936,6 +5873,7 @@ class AppState with ChangeNotifier {
     String? salesPerson,
     List<Map<String, dynamic>>? salesTeam,
     String? noted,
+    String? poNo,
     DateTime? transactionDate,
     DateTime? deliveryDate,
     bool refreshAfterSave = true,
@@ -4999,6 +5937,7 @@ class AppState with ChangeNotifier {
           {'sales_person': salesPerson!.trim(), 'allocated_percentage': 100},
         ],
       if (noted?.trim().isNotEmpty == true) 'noted': noted!.trim(),
+      if (poNo?.trim().isNotEmpty == true) 'po_no': poNo!.trim(),
       'items': orderItems,
       if (warehouse != null && warehouse.trim().isNotEmpty)
         'set_warehouse': warehouse.trim(),
@@ -5062,6 +6001,7 @@ class AppState with ChangeNotifier {
     String? salesPerson,
     List<Map<String, dynamic>>? salesTeam,
     String? noted,
+    String? poNo,
     DateTime? transactionDate,
     DateTime? deliveryDate,
     String? status,
@@ -5107,6 +6047,7 @@ class AppState with ChangeNotifier {
           {'sales_person': salesPerson.trim(), 'allocated_percentage': 100},
         ],
       if (noted != null) 'noted': noted.trim(),
+      if (poNo != null) 'po_no': poNo.trim(),
       if (warehouse != null && warehouse.trim().isNotEmpty)
         'set_warehouse': warehouse.trim(),
       if (items != null)
@@ -5526,12 +6467,14 @@ class AppState with ChangeNotifier {
   Future<StockEntry> createStockEntry({
     required String stockEntryType,
     required List<Map<String, dynamic>> items,
+    String? company,
     DateTime? postingDate,
   }) async {
     await _frappeService.ensureLoggedIn();
 
     final payload = <String, dynamic>{
       'stock_entry_type': stockEntryType,
+      if (company?.trim().isNotEmpty == true) 'company': company!.trim(),
       'posting_date': (postingDate ?? DateTime.now())
           .toIso8601String()
           .split('T')
@@ -5581,61 +6524,8 @@ class AppState with ChangeNotifier {
     String? username,
     String? password,
   }) async {
-    final canReuseInFlight =
-        baseUrl == null && username == null && password == null;
-    if (canReuseInFlight && _salesOrdersFetchInFlight != null) {
-      return _salesOrdersFetchInFlight;
-    }
-    final request = _fetchSalesOrdersFromFrappe(
-      baseUrl: baseUrl,
-      username: username,
-      password: password,
-    );
-    if (canReuseInFlight) _salesOrdersFetchInFlight = request;
-    return request.whenComplete(() {
-      if (identical(_salesOrdersFetchInFlight, request)) {
-        _salesOrdersFetchInFlight = null;
-      }
-    });
-  }
-
-  Future<void> _fetchSalesOrdersFromFrappe({
-    String? baseUrl,
-    String? username,
-    String? password,
-  }) async {
-    if (_isSampleMode) {
-      notifyListeners();
-      return;
-    }
-    _isSalesOrdersLoading = true;
-    _salesOrdersError = null;
-    _hasMoreSalesOrders = true;
-    _isMoreSalesOrdersLoading = false;
-    final version = ++_salesOrderQueryVersion;
+    _invalidateSellingDocumentLists();
     notifyListeners();
-
-    try {
-      _frappeService.baseUrl = _activeFrappeBaseUrl(baseUrl);
-      if (username != null && password != null) {
-        await _frappeService.login(username, password);
-      } else {
-        await _frappeService.ensureLoggedIn();
-      }
-
-      final orders = await _fetchSalesOrderPage(limitStart: 0);
-      if (version != _salesOrderQueryVersion) return;
-      _salesOrders = orders;
-      _hasMoreSalesOrders = orders.isNotEmpty;
-    } catch (error) {
-      if (version != _salesOrderQueryVersion) return;
-      _salesOrdersError = error.toString();
-    } finally {
-      if (version == _salesOrderQueryVersion) {
-        _isSalesOrdersLoading = false;
-        notifyListeners();
-      }
-    }
   }
 
   Future<void> fetchPurchaseOrdersFromFrappe({
@@ -5702,40 +6592,7 @@ class AppState with ChangeNotifier {
     }
   }
 
-  Future<void> loadMoreSalesOrders() async {
-    if (_isSalesOrdersLoading ||
-        _isMoreSalesOrdersLoading ||
-        !_hasMoreSalesOrders) {
-      return;
-    }
-
-    _isMoreSalesOrdersLoading = true;
-    final version = _salesOrderQueryVersion;
-    notifyListeners();
-
-    try {
-      await _frappeService.ensureLoggedIn();
-      final nextPage = await _fetchSalesOrderPage(
-        limitStart: _salesOrders.length,
-      );
-      if (version != _salesOrderQueryVersion) return;
-      final existingIds = _salesOrders.map((order) => order.id).toSet();
-      _salesOrders = [
-        ..._salesOrders,
-        ...nextPage.where((order) => existingIds.add(order.id)),
-      ];
-      _hasMoreSalesOrders = nextPage.isNotEmpty;
-      _salesOrdersError = null;
-    } catch (err) {
-      if (version != _salesOrderQueryVersion) return;
-      _salesOrdersError = err.toString();
-    } finally {
-      if (version == _salesOrderQueryVersion) {
-        _isMoreSalesOrdersLoading = false;
-        notifyListeners();
-      }
-    }
-  }
+  Future<void> loadMoreSalesOrders() async {}
 
   Future<void> loadMorePurchaseOrders() async {
     if (_isPurchaseOrdersLoading ||
@@ -5795,8 +6652,7 @@ class AppState with ChangeNotifier {
 
     try {
       await Future.wait([
-        if (canUseSales) refreshSalesOrders(),
-        if (canUseSales) refreshSalesInvoices(),
+        if (canUseSales) refreshSellingSummaries(),
         if (canUsePurchase) refreshPurchaseOrders(),
         if (canUsePurchase) refreshPurchaseInvoices(),
         if (canUseStock || canUseWarehouse) refreshInventory(),
@@ -5811,25 +6667,9 @@ class AppState with ChangeNotifier {
       var unpaidSalesInvoices = 0;
 
       if (canUseSales) {
-        for (final order in _salesOrders) {
-          salesTotal += order.value;
-          if (order.docStatus == 0) salesDraftCount++;
-          if (order.statusKey == SalesOrderStatusKey.completed) {
-            salesCompleted += order.value;
-            salesCompletedCount++;
-          } else if (order.statusKey != SalesOrderStatusKey.cancelled &&
-              order.statusKey != SalesOrderStatusKey.closed) {
-            salesOpen += order.value;
-            salesOpenCount++;
-          }
-        }
-        for (final invoice in _salesInvoices) {
-          if (invoice.statusKey == InvoiceStatusKey.unpaid ||
-              invoice.statusKey == InvoiceStatusKey.overdue ||
-              invoice.statusKey == InvoiceStatusKey.partlyPaid) {
-            unpaidSalesInvoices++;
-          }
-        }
+        salesTotal = _salesOrderSummary.totalValue;
+        salesOpenCount = _salesOrderSummary.documentCount;
+        unpaidSalesInvoices = _salesInvoiceSummary.documentCount;
       }
 
       var purchaseTotal = 0.0;
@@ -6355,18 +7195,23 @@ class AppState with ChangeNotifier {
     required String dateField,
   }) async {
     try {
-      final selectedSalesGroup = _selectedSellingParentSalesPerson();
-      final scopedSalesPerson = _shouldScopeSalesData
-          ? await _salesPersonScopeName()
-          : null;
-      final analytics = await _fetchSalesAnalyticsBySalesPersonSection(
-        basedOn: doctype,
-        year: _sellingPeriodYear,
-        month: _sellingPeriodMonth,
-        company: _sellingCompanyFilter,
-        salesPerson: scopedSalesPerson ?? selectedSalesGroup ?? '',
-      );
-      if (analytics != null) return analytics;
+      final usePermittedDocumentList =
+          _shouldScopeSalesData &&
+          (doctype == 'Delivery Note' || doctype == 'Sales Invoice');
+      if (!usePermittedDocumentList) {
+        final selectedSalesGroup = _selectedSellingParentSalesPerson();
+        final scopedSalesPerson = _shouldScopeSalesData
+            ? await _salesPersonScopeName()
+            : null;
+        final analytics = await _fetchSalesAnalyticsBySalesPersonSection(
+          basedOn: doctype,
+          year: _sellingPeriodYear,
+          month: _sellingPeriodMonth,
+          company: _sellingCompanyFilter,
+          salesPerson: scopedSalesPerson ?? selectedSalesGroup ?? '',
+        );
+        if (analytics != null) return analytics;
+      }
     } catch (_) {
       // Fall back to document API when the custom report is not installed.
     }
@@ -6451,26 +7296,45 @@ class AppState with ChangeNotifier {
     _deliveryNoteTrendPoints = _emptySellingTrendPoints();
     _salesInvoiceTrendPoints = _emptySellingTrendPoints();
     notifyListeners();
-    await Future.wait([
-      switch (documentType) {
-        'Delivery Note' => fetchDeliveryNotesFromFrappe(),
-        'Sales Invoice' => fetchSalesInvoicesFromFrappe(),
-        _ => fetchSalesOrdersFromFrappe(),
-      },
-      refreshSellingSummaries(documentType: documentType),
-    ]);
+    await refreshSellingSummaries(documentType: documentType);
+  }
+
+  void updateSellingFilterSnapshot({
+    required int year,
+    required int month,
+    String? company,
+    String? customerType,
+  }) {
+    final nextCompany = company ?? _sellingCompanyFilter;
+    final nextCustomerType = customerType ?? _sellingCustomerTypeFilter;
+    if (_sellingPeriodYear == year &&
+        _sellingPeriodMonth == month &&
+        _sellingCompanyFilter == nextCompany &&
+        _sellingCustomerTypeFilter == nextCustomerType) {
+      return;
+    }
+    _sellingPeriodYear = year;
+    _sellingPeriodMonth = month;
+    _sellingCompanyFilter = nextCompany;
+    _sellingCustomerTypeFilter = nextCustomerType;
+    notifyListeners();
   }
 
   Future<void> loadSellingFilterOptions() async {
     if (!_isAuthenticated) return;
     try {
       await _frappeService.ensureLoggedIn();
-      final companyRows = await _fetchAllResourcePages(
-        doctype: 'Company',
-        fields: const ['name'],
-        orderBy: 'name asc',
-        maxRows: 500,
-      );
+      final companyCacheKey = _masterRowsCacheKey('selling_companies');
+      var companyRows = await _readMasterRowsFromDb(companyCacheKey);
+      if (companyRows == null) {
+        companyRows = await _fetchAllResourcePages(
+          doctype: 'Company',
+          fields: const ['name'],
+          orderBy: 'name asc',
+          maxRows: 500,
+        );
+        await _writeMasterRowsToDb(companyCacheKey, companyRows);
+      }
       final companies =
           companyRows
               .map((row) => row['name']?.toString() ?? '')
@@ -6484,15 +7348,20 @@ class AppState with ChangeNotifier {
     }
 
     try {
-      final rows = await _fetchAllResourcePages(
-        doctype: 'Sales Person',
-        fields: const ['name', 'parent_sales_person', 'is_group', 'lft'],
-        filters: const [
-          ['is_group', '=', 1],
-        ],
-        orderBy: 'lft asc, name asc',
-        maxRows: null,
-      );
+      final salesGroupCacheKey = _masterRowsCacheKey('selling_sales_groups');
+      var rows = await _readMasterRowsFromDb(salesGroupCacheKey);
+      if (rows == null) {
+        rows = await _fetchAllResourcePages(
+          doctype: 'Sales Person',
+          fields: const ['name', 'parent_sales_person', 'is_group', 'lft'],
+          filters: const [
+            ['is_group', '=', 1],
+          ],
+          orderBy: 'lft asc, name asc',
+          maxRows: null,
+        );
+        await _writeMasterRowsToDb(salesGroupCacheKey, rows);
+      }
       final roots = rows
           .where(
             (row) =>
@@ -6815,12 +7684,17 @@ class AppState with ChangeNotifier {
     if (!_isAuthenticated) return;
     try {
       await _frappeService.ensureLoggedIn();
-      final rows = await _fetchAllResourcePages(
-        doctype: 'Company',
-        fields: const ['name'],
-        orderBy: 'name asc',
-        maxRows: 500,
-      );
+      final companyCacheKey = _masterRowsCacheKey('buying_companies');
+      var rows = await _readMasterRowsFromDb(companyCacheKey);
+      if (rows == null) {
+        rows = await _fetchAllResourcePages(
+          doctype: 'Company',
+          fields: const ['name'],
+          orderBy: 'name asc',
+          maxRows: 500,
+        );
+        await _writeMasterRowsToDb(companyCacheKey, rows);
+      }
       _buyingCompanies =
           rows
               .map((row) => row['name']?.toString() ?? '')
@@ -6866,6 +7740,31 @@ class AppState with ChangeNotifier {
       fetchMaterialRequestsFromFrappe(),
       refreshBuyingSummaries(),
     ]);
+  }
+
+  void updateBuyingFilterSnapshot({
+    required int year,
+    required int month,
+    String? company,
+    String? supplierType,
+  }) {
+    final nextCompany = company ?? _buyingCompanyFilter;
+    final nextSupplierType = supplierType ?? _buyingSupplierTypeFilter;
+    if (_buyingPeriodYear == year &&
+        _buyingPeriodMonth == month &&
+        _buyingCompanyFilter == nextCompany &&
+        _buyingSupplierTypeFilter == nextSupplierType) {
+      return;
+    }
+    _buyingPeriodYear = year;
+    _buyingPeriodMonth = month;
+    _buyingCompanyFilter = nextCompany;
+    if (_buyingSupplierTypeFilter != nextSupplierType) {
+      _buyingSupplierTypeIdsCacheKey = null;
+      _buyingSupplierTypeIdsCache = null;
+    }
+    _buyingSupplierTypeFilter = nextSupplierType;
+    notifyListeners();
   }
 
   List<DocumentTrendPoint> _emptyBuyingTrendPoints() {
@@ -6995,6 +7894,13 @@ class AppState with ChangeNotifier {
         .toList();
     if (selectedDoctypes.isEmpty) {
       selectedDoctypes.add('Sales Order');
+    }
+    if (!await canReadReport('Inactive Customers')) {
+      _inactiveCustomers = const [];
+      _inactiveCustomersError = null;
+      _isInactiveCustomersLoading = false;
+      notifyListeners();
+      return;
     }
     _inactiveCustomersDays = daysSinceLastOrder;
     _inactiveCustomerDoctypes = List.unmodifiable(selectedDoctypes);
@@ -7818,87 +8724,13 @@ class AppState with ChangeNotifier {
   }
 
   Future<void> fetchDeliveryNotesFromFrappe() async {
-    final inFlight = _deliveryNotesFetchInFlight;
-    if (inFlight != null) return inFlight;
-    final request = _fetchDeliveryNotesFromFrappe();
-    _deliveryNotesFetchInFlight = request;
-    return request.whenComplete(() {
-      if (identical(_deliveryNotesFetchInFlight, request)) {
-        _deliveryNotesFetchInFlight = null;
-      }
-    });
-  }
-
-  Future<void> _fetchDeliveryNotesFromFrappe() async {
-    if (_isSampleMode) {
-      notifyListeners();
-      return;
-    }
-    _isDeliveryNotesLoading = true;
-    _deliveryNotesError = null;
-    _hasMoreDeliveryNotes = true;
-    _isMoreDeliveryNotesLoading = false;
-    final version = ++_deliveryNoteQueryVersion;
+    _invalidateSellingDocumentLists();
     notifyListeners();
-
-    try {
-      await _frappeService.ensureLoggedIn();
-      final docs = await _fetchDeliveryNotePage(limitStart: 0);
-      if (version != _deliveryNoteQueryVersion) return;
-      _deliveryNotes = docs;
-      _hasMoreDeliveryNotes = docs.isNotEmpty;
-      _deliveryNotesError = null;
-    } catch (err) {
-      if (version != _deliveryNoteQueryVersion) return;
-      _deliveryNotesError = err.toString();
-    } finally {
-      if (version == _deliveryNoteQueryVersion) {
-        _isDeliveryNotesLoading = false;
-        notifyListeners();
-      }
-    }
   }
 
   Future<void> fetchSalesInvoicesFromFrappe() async {
-    final inFlight = _salesInvoicesFetchInFlight;
-    if (inFlight != null) return inFlight;
-    final request = _fetchSalesInvoicesFromFrappe();
-    _salesInvoicesFetchInFlight = request;
-    return request.whenComplete(() {
-      if (identical(_salesInvoicesFetchInFlight, request)) {
-        _salesInvoicesFetchInFlight = null;
-      }
-    });
-  }
-
-  Future<void> _fetchSalesInvoicesFromFrappe() async {
-    if (_isSampleMode) {
-      notifyListeners();
-      return;
-    }
-    _isSalesInvoicesLoading = true;
-    _salesInvoicesError = null;
-    _hasMoreSalesInvoices = true;
-    _isMoreSalesInvoicesLoading = false;
-    final version = ++_salesInvoiceQueryVersion;
+    _invalidateSellingDocumentLists();
     notifyListeners();
-
-    try {
-      await _frappeService.ensureLoggedIn();
-      final docs = await _fetchSalesInvoicePage(limitStart: 0);
-      if (version != _salesInvoiceQueryVersion) return;
-      _salesInvoices = docs;
-      _hasMoreSalesInvoices = docs.isNotEmpty;
-      _salesInvoicesError = null;
-    } catch (err) {
-      if (version != _salesInvoiceQueryVersion) return;
-      _salesInvoicesError = err.toString();
-    } finally {
-      if (version == _salesInvoiceQueryVersion) {
-        _isSalesInvoicesLoading = false;
-        notifyListeners();
-      }
-    }
   }
 
   Future<void> fetchPurchaseReceiptsFromFrappe() async {
@@ -8027,7 +8859,6 @@ class AppState with ChangeNotifier {
     }
     _salesOrderSearch = nextSearch;
     _salesOrderStatus = nextStatus;
-    _salesOrdersFetchInFlight = null;
     await fetchSalesOrdersFromFrappe();
   }
 
@@ -8040,7 +8871,6 @@ class AppState with ChangeNotifier {
     }
     _deliveryNoteSearch = nextSearch;
     _deliveryNoteStatus = nextStatus;
-    _deliveryNotesFetchInFlight = null;
     await fetchDeliveryNotesFromFrappe();
   }
 
@@ -8053,65 +8883,12 @@ class AppState with ChangeNotifier {
     }
     _salesInvoiceSearch = nextSearch;
     _salesInvoiceStatus = nextStatus;
-    _salesInvoicesFetchInFlight = null;
     await fetchSalesInvoicesFromFrappe();
   }
 
-  Future<void> loadMoreDeliveryNotes() async {
-    if (_isDeliveryNotesLoading ||
-        _isMoreDeliveryNotesLoading ||
-        !_hasMoreDeliveryNotes) {
-      return;
-    }
-    _isMoreDeliveryNotesLoading = true;
-    final version = _deliveryNoteQueryVersion;
-    notifyListeners();
-    try {
-      final page = await _fetchDeliveryNotePage(
-        limitStart: _deliveryNotes.length,
-      );
-      if (version != _deliveryNoteQueryVersion) return;
-      final ids = _deliveryNotes.map((e) => e.id).toSet();
-      _deliveryNotes = [..._deliveryNotes, ...page.where((e) => ids.add(e.id))];
-      _hasMoreDeliveryNotes = page.isNotEmpty;
-    } catch (err) {
-      if (version != _deliveryNoteQueryVersion) return;
-      _deliveryNotesError = err.toString();
-    } finally {
-      if (version == _deliveryNoteQueryVersion) {
-        _isMoreDeliveryNotesLoading = false;
-        notifyListeners();
-      }
-    }
-  }
+  Future<void> loadMoreDeliveryNotes() async {}
 
-  Future<void> loadMoreSalesInvoices() async {
-    if (_isSalesInvoicesLoading ||
-        _isMoreSalesInvoicesLoading ||
-        !_hasMoreSalesInvoices) {
-      return;
-    }
-    _isMoreSalesInvoicesLoading = true;
-    final version = _salesInvoiceQueryVersion;
-    notifyListeners();
-    try {
-      final page = await _fetchSalesInvoicePage(
-        limitStart: _salesInvoices.length,
-      );
-      if (version != _salesInvoiceQueryVersion) return;
-      final ids = _salesInvoices.map((e) => e.id).toSet();
-      _salesInvoices = [..._salesInvoices, ...page.where((e) => ids.add(e.id))];
-      _hasMoreSalesInvoices = page.isNotEmpty;
-    } catch (err) {
-      if (version != _salesInvoiceQueryVersion) return;
-      _salesInvoicesError = err.toString();
-    } finally {
-      if (version == _salesInvoiceQueryVersion) {
-        _isMoreSalesInvoicesLoading = false;
-        notifyListeners();
-      }
-    }
-  }
+  Future<void> loadMoreSalesInvoices() async {}
 
   Future<void> refreshPurchaseReceipts() => fetchPurchaseReceiptsFromFrappe();
   Future<void> refreshPurchaseInvoices() => fetchPurchaseInvoicesFromFrappe();
@@ -8284,11 +9061,12 @@ class AppState with ChangeNotifier {
             'status',
             'docstatus',
             'posting_date',
+            'modified',
             'total_qty',
             'from_warehouse',
             'to_warehouse',
           ],
-          orderBy: 'posting_date desc',
+          orderBy: 'modified desc, name desc',
           filters: filters,
           maxRows: _defaultFetchRowLimit,
         );
@@ -8321,10 +9099,11 @@ class AppState with ChangeNotifier {
           'status',
           'docstatus',
           'posting_date',
+          'modified',
         ],
         limit: limit,
         limitStart: start,
-        orderBy: 'posting_date desc',
+        orderBy: 'modified desc, name desc',
         filters: filters,
       ),
     );
@@ -8727,7 +9506,7 @@ class AppState with ChangeNotifier {
 
   Future<void> submitDocument(String doctype, String name) async {
     await _frappeService.submitDocument(doctype, name);
-    await _refreshAfterDocChange(doctype);
+    unawaited(_refreshAfterDocChange(doctype).catchError((_) {}));
   }
 
   Future<List<int>> downloadSalesOrderPdf(String name) {
@@ -8968,7 +9747,7 @@ class AppState with ChangeNotifier {
         ['posting_date', '<=', toDate],
         ...?_warehouseScopeFilters(),
       ],
-      maxRows: null,
+      maxRows: 200,
     );
 
     final movements = data.map((e) => StockLedgerMovement.fromJson(e)).toList();
@@ -9027,7 +9806,7 @@ class AppState with ChangeNotifier {
         ...?_warehouseScopeFilters(),
       ],
       orderBy: 'posting_date desc, posting_time desc',
-      maxRows: 5000,
+      maxRows: 1500,
     );
     final latestIncoming = <String, DateTime>{};
     for (final row in rows) {
@@ -9109,7 +9888,7 @@ class AppState with ChangeNotifier {
         ...?_warehouseScopeFilters(),
       ],
       orderBy: 'posting_date desc, posting_time desc',
-      maxRows: 5000,
+      maxRows: 1500,
     );
     final latestMovement = <String, DateTime>{};
     for (final row in rows) {
@@ -9186,7 +9965,7 @@ class AppState with ChangeNotifier {
         ...?_warehouseScopeFilters(),
       ],
       orderBy: 'posting_date desc, posting_time desc',
-      maxRows: 5000,
+      maxRows: 1500,
     );
     final outgoingQuantity = <String, double>{};
     final transactionCount = <String, int>{};
@@ -9670,24 +10449,14 @@ class AppState with ChangeNotifier {
     return rows.map(QualityInspectionRecord.fromJson).toList();
   }
 
-  bool _isApprovalCandidateRow(Map<String, dynamic> row) {
-    final docstatus = int.tryParse(row['docstatus']?.toString() ?? '') ?? 0;
-    if (docstatus >= 2) return false;
-    final state = [
-      row['workflow_state'],
-      row['status'],
-    ].map((value) => value?.toString().trim().toLowerCase() ?? '').join(' ');
-    if (state.isEmpty) return true;
-    const terminalWords = [
-      'approved',
-      'completed',
-      'cancelled',
-      'canceled',
-      'closed',
-      'rejected',
-      'stopped',
-    ];
-    return !terminalWords.any(state.contains);
+  bool _isApprovalCandidateRow(
+    Map<String, dynamic> row, {
+    Map<String, int> workflowStateDocStatus = const {},
+  }) {
+    return isApprovalInboxCandidateRow(
+      row,
+      workflowStateDocStatus: workflowStateDocStatus,
+    );
   }
 
   Future<List<SalesOrderApproval>> fetchSalesOrderApprovals() async {
@@ -9705,17 +10474,24 @@ class AppState with ChangeNotifier {
         'grand_total',
         'docstatus',
       ],
-      filters: [
-        ['docstatus', '<', 2],
-      ],
+      filters: approvalInboxListFilters(),
       orderBy: 'modified desc',
       maxRows: 200,
     );
+    final workflowStateDocStatus = await _workflowStateDocStatusMap();
     final approvals = <SalesOrderApproval>[];
-    final candidateRows = rows.where(_isApprovalCandidateRow).toList();
+    final candidateRows = rows
+        .where(
+          (row) => _isApprovalCandidateRow(
+            row,
+            workflowStateDocStatus: workflowStateDocStatus,
+          ),
+        )
+        .toList();
     final actionsByName = await _fetchWorkflowActionsForRows(
       doctype: 'Sales Order',
       rows: candidateRows,
+      workflowStateDocStatus: workflowStateDocStatus,
     );
     for (final row in candidateRows) {
       final name = row['name']?.toString() ?? '';
@@ -9827,7 +10603,18 @@ class AppState with ChangeNotifier {
             .map(_approvalTodoFromCacheJson)
             .where((todo) => todo.doctype.isNotEmpty && todo.name.isNotEmpty)
             .toList(growable: false);
-        _setApprovalTodoSnapshot(todos);
+        final workflowStateDocStatus = await _workflowStateDocStatusMap();
+        final filtered = todos
+            .where(
+              (todo) => isOpenWorkflowInbox(
+                docStatus: todo.docStatus,
+                workflowState: todo.workflowState,
+                actions: todo.actions,
+                workflowStateDocStatus: workflowStateDocStatus,
+              ),
+            )
+            .toList(growable: false);
+        _setApprovalTodoSnapshot(filtered);
         return cachedApprovalTodos;
       }
     }
@@ -9862,6 +10649,7 @@ class AppState with ChangeNotifier {
           'name',
           'customer',
           'customer_name',
+          'company',
           'workflow_state',
           'status',
           'owner',
@@ -9876,6 +10664,7 @@ class AppState with ChangeNotifier {
           'name',
           'supplier',
           'supplier_name',
+          'company',
           'workflow_state',
           'status',
           'owner',
@@ -9890,6 +10679,7 @@ class AppState with ChangeNotifier {
           'name',
           'supplier',
           'supplier_name',
+          'company',
           'workflow_state',
           'status',
           'owner',
@@ -9929,45 +10719,150 @@ class AppState with ChangeNotifier {
           'docstatus',
         ],
       ),
+      (
+        doctype: 'Tukar Guling',
+        fields: [
+          'name',
+          'customer',
+          'customer_name',
+          'company',
+          'workflow_state',
+          'owner',
+          'posting_date',
+          'keterangan',
+          'custom_jenis_input',
+          'custom_sumber_input',
+          'docstatus',
+        ],
+      ),
     ];
 
     final todos = <ErpApprovalTodo>[];
-    for (final config in configs) {
-      final List<Map<String, dynamic>> rows;
+    final totalWatch = Stopwatch()..start();
+    var transitionCalls = 0;
+    final workflowStateDocStatus = await _workflowStateDocStatusMap();
+    await Future.wait(
+      configs.map((config) async {
+        final List<Map<String, dynamic>> rows;
+        try {
+          rows = await _fetchAllResourcePages(
+            doctype: config.doctype,
+            fields: config.fields,
+            filters: approvalInboxListFilters(),
+            orderBy: 'modified desc',
+            maxRows: 200,
+          );
+        } catch (_) {
+          return;
+        }
+        final candidateRows = rows
+            .where(
+              (row) => _isApprovalCandidateRow(
+                row,
+                workflowStateDocStatus: workflowStateDocStatus,
+              ),
+            )
+            .toList();
+        if (candidateRows.isEmpty) return;
+        final actionsByName = await _fetchWorkflowActionsForRows(
+          doctype: config.doctype,
+          rows: candidateRows,
+          workflowStateDocStatus: workflowStateDocStatus,
+        );
+        transitionCalls += candidateRows.length;
+        for (final row in candidateRows) {
+          final name = row['name']?.toString() ?? '';
+          if (name.isEmpty) continue;
+          final actions = actionsByName[name] ?? const <String>[];
+          if (!isOpenWorkflowInbox(
+            docStatus: NumParse.asInt(row['docstatus']),
+            workflowState: row['workflow_state']?.toString() ?? '',
+            actions: actions,
+            workflowStateDocStatus: workflowStateDocStatus,
+          )) {
+            continue;
+          }
+          todos.add(
+            ErpApprovalTodo.fromJson(config.doctype, row, actions: actions),
+          );
+        }
+      }),
+    );
+
+    await _appendNativeMaterialRequestDrafts(todos);
+    todos.sort((a, b) => b.date.compareTo(a.date));
+    FrappeService.logTiming(
+      'AppState fetchApprovalTodos items=${todos.length} transitions=$transitionCalls',
+      totalWatch.elapsedMilliseconds,
+    );
+    return todos;
+  }
+
+  Future<void> _appendNativeMaterialRequestDrafts(
+    List<ErpApprovalTodo> todos,
+  ) async {
+    if (!await canSubmitDoctype('Material Request')) return;
+    final existing = todos
+        .where((todo) => todo.doctype == 'Material Request')
+        .map((todo) => todo.name)
+        .toSet();
+    List<Map<String, dynamic>> rows;
+    try {
+      rows = await _fetchAllResourcePages(
+        doctype: 'Material Request',
+        fields: const [
+          'name',
+          'title',
+          'material_request_type',
+          'status',
+          'owner',
+          'company',
+          'transaction_date',
+          'schedule_date',
+          'total_qty',
+          'docstatus',
+        ],
+        filters: [
+          ['docstatus', '=', 0],
+        ],
+        orderBy: 'modified desc',
+        maxRows: 80,
+      );
+    } catch (_) {
       try {
         rows = await _fetchAllResourcePages(
-          doctype: config.doctype,
-          fields: config.fields,
-          filters: [
-            ['docstatus', '<', 2],
-          ],
+          doctype: 'Material Request',
+          fields: const ['name'],
           orderBy: 'modified desc',
-          maxRows: 200,
+          maxRows: 40,
         );
       } catch (_) {
-        // Approval Todo is an aggregate screen. If the current role cannot read
-        // one document type, keep showing approval items from the allowed types.
-        continue;
-      }
-      final candidateRows = rows.where(_isApprovalCandidateRow).toList();
-      if (candidateRows.isEmpty) continue;
-      final actionsByName = await _fetchWorkflowActionsForRows(
-        doctype: config.doctype,
-        rows: candidateRows,
-      );
-      for (final row in candidateRows) {
-        final name = row['name']?.toString() ?? '';
-        if (name.isEmpty) continue;
-        final actions = actionsByName[name] ?? const <String>[];
-        if (actions.isEmpty) continue;
-        todos.add(
-          ErpApprovalTodo.fromJson(config.doctype, row, actions: actions),
-        );
+        return;
       }
     }
-
-    todos.sort((a, b) => b.date.compareTo(a.date));
-    return todos;
+    for (final row in rows) {
+      final name = row['name']?.toString().trim() ?? '';
+      if (name.isEmpty || existing.contains(name)) continue;
+      var source = row;
+      if (source['docstatus'] == null || source['material_request_type'] == null) {
+        try {
+          source = await _frappeService.fetchDocument('Material Request', name);
+        } catch (_) {
+          continue;
+        }
+      }
+      if (NumParse.asInt(source['docstatus']) != 0) continue;
+      final workflowState = source['workflow_state']?.toString().trim() ?? '';
+      if (workflowState.isNotEmpty) continue;
+      todos.add(
+        ErpApprovalTodo.fromJson(
+          'Material Request',
+          source,
+          actions: const ['Submit'],
+        ),
+      );
+      existing.add(name);
+    }
   }
 
   Future<List<ErpApprovalTodo>> fetchPurchaseApprovalTodos() async {
@@ -10027,7 +10922,7 @@ class AppState with ChangeNotifier {
         ['comment_by', '=', currentUser],
       ],
       orderBy: 'creation desc',
-      maxRows: 5000,
+      maxRows: 80,
     );
     final history = rows
         .where((row) {
@@ -10058,7 +10953,7 @@ class AppState with ChangeNotifier {
           ['owner', '=', currentUser],
         ],
         orderBy: 'creation desc',
-        maxRows: 5000,
+        maxRows: 40,
       );
       history.addAll(
         versions
@@ -10534,11 +11429,12 @@ class AppState with ChangeNotifier {
     required SalesOrderApproval approval,
     required String action,
     String reason = '',
-    bool refreshAfterApply = true,
-    bool waitForComment = true,
+    bool refreshAfterApply = false,
+    bool waitForComment = false,
     Map<String, dynamic>? currentDocument,
   }) async {
     await _frappeService.ensureLoggedIn();
+    final total = Stopwatch()..start();
     final normalizedAction = action.trim();
     final actionLower = normalizedAction.toLowerCase();
     final isReject =
@@ -10548,12 +11444,24 @@ class AppState with ChangeNotifier {
     if (isReject && reason.trim().isEmpty) {
       throw Exception('Alasan reject wajib diisi.');
     }
+    final getWatch = Stopwatch()..start();
     final doc =
         currentDocument ??
         await _frappeService.fetchDocument('Sales Order', approval.name);
+    getWatch.stop();
+    FrappeService.logTiming(
+      'GET document Sales Order ${approval.name} (apply $normalizedAction)',
+      getWatch.elapsedMilliseconds,
+    );
+    final postWatch = Stopwatch()..start();
     await _frappeService.callMethod(
       'frappe.model.workflow.apply_workflow',
       args: {'doc': doc, 'action': normalizedAction},
+    );
+    postWatch.stop();
+    FrappeService.logTiming(
+      'POST apply_workflow Sales Order ${approval.name} action=$normalizedAction',
+      postWatch.elapsedMilliseconds,
     );
     final decision = isReject ? 'REJECT' : 'APPROVE';
     final content = [
@@ -10587,6 +11495,10 @@ class AppState with ChangeNotifier {
     } else {
       unawaited(refresh.then<void>((_) {}).catchError((_) {}));
     }
+    FrappeService.logTiming(
+      'applySalesOrderWorkflow total Sales Order ${approval.name} action=$normalizedAction',
+      total.elapsedMilliseconds,
+    );
   }
 
   Future<List<String>> fetchDocumentWorkflowActions({
@@ -10595,44 +11507,103 @@ class AppState with ChangeNotifier {
   }) async {
     await _frappeService.ensureLoggedIn();
     final doc = await _fetchCachedDocument(doctype, name);
-    return _fetchWorkflowActionsForDocument(doc);
+    final workflowStateDocStatus = await _workflowStateDocStatusMap();
+    return _fetchWorkflowActionsForDocument(
+      doc,
+      workflowStateDocStatus: workflowStateDocStatus,
+    );
+  }
+
+  Future<Map<String, int>> _workflowStateDocStatusMap() async {
+    final cachedAt = _workflowStateDocStatusAt;
+    if (cachedAt != null &&
+        DateTime.now().difference(cachedAt) < const Duration(minutes: 10) &&
+        _workflowStateDocStatus.isNotEmpty) {
+      return _workflowStateDocStatus;
+    }
+    final inFlight = _workflowStateDocStatusInFlight;
+    if (inFlight != null) return inFlight;
+    final request = () async {
+      final mapped = <String, int>{};
+      try {
+        final rows = await _fetchAllResourcePages(
+          doctype: 'Workflow Document State',
+          fields: const ['state', 'doc_status'],
+          maxRows: 2000,
+        );
+        mapped.addAll(workflowStateDocStatusByName(rows));
+      } catch (_) {}
+      try {
+        final rows = await _fetchAllResourcePages(
+          doctype: 'Workflow State',
+          fields: const ['name', 'workflow_state_name', 'doc_status'],
+          maxRows: 500,
+        );
+        for (final entry in workflowStateDocStatusByName(rows).entries) {
+          final previous = mapped[entry.key] ?? 0;
+          if (entry.value > previous) mapped[entry.key] = entry.value;
+        }
+      } catch (_) {}
+      return mapped;
+    }();
+    _workflowStateDocStatusInFlight = request;
+    try {
+      final mapped = await request;
+      _workflowStateDocStatus = mapped;
+      _workflowStateDocStatusAt = DateTime.now();
+      return mapped;
+    } finally {
+      if (identical(_workflowStateDocStatusInFlight, request)) {
+        _workflowStateDocStatusInFlight = null;
+      }
+    }
   }
 
   Future<Map<String, List<String>>> _fetchWorkflowActionsForRows({
     required String doctype,
     required List<Map<String, dynamic>> rows,
-    int batchSize = 8,
+    required Map<String, int> workflowStateDocStatus,
+    int batchSize = 12,
   }) async {
-    final names = rows
-        .map((row) => row['name']?.toString() ?? '')
-        .where((name) => name.isNotEmpty)
-        .toList();
-    final documents = await _fetchDocumentsInBatches(
-      doctype,
-      names,
-      batchSize: batchSize,
-    );
-    final entries = documents.entries.toList();
     final actionsByName = <String, List<String>>{};
-    for (var start = 0; start < entries.length; start += batchSize) {
-      final end = start + batchSize > entries.length
-          ? entries.length
+    for (var start = 0; start < rows.length; start += batchSize) {
+      final end = start + batchSize > rows.length
+          ? rows.length
           : start + batchSize;
-      final batch = entries.sublist(start, end);
+      final batch = rows.sublist(start, end);
       final results = await Future.wait(
-        batch.map((entry) async {
+        batch.map((row) async {
+          final name = row['name']?.toString() ?? '';
+          if (name.isEmpty) {
+            return (name: name, actions: const <String>[]);
+          }
           try {
-            return (
-              name: entry.key,
-              actions: await _fetchWorkflowActionsForDocument(entry.value),
-            );
+            final doc = Map<String, dynamic>.from(row);
+            doc['doctype'] = doctype;
+            List<String> actions;
+            try {
+              actions = await _fetchWorkflowActionsForDocument(
+                doc,
+                workflowStateDocStatus: workflowStateDocStatus,
+              );
+            } catch (_) {
+              actions = const [];
+            }
+            if (actions.isEmpty) {
+              final full = await _frappeService.fetchDocument(doctype, name);
+              actions = await _fetchWorkflowActionsForDocument(
+                full,
+                workflowStateDocStatus: workflowStateDocStatus,
+              );
+            }
+            return (name: name, actions: actions);
           } catch (_) {
-            return (name: entry.key, actions: const <String>[]);
+            return (name: name, actions: const <String>[]);
           }
         }),
       );
       for (final result in results) {
-        if (result.actions.isNotEmpty) {
+        if (result.name.isNotEmpty && result.actions.isNotEmpty) {
           actionsByName[result.name] = result.actions;
         }
       }
@@ -10641,24 +11612,17 @@ class AppState with ChangeNotifier {
   }
 
   Future<List<String>> _fetchWorkflowActionsForDocument(
-    Map<String, dynamic> doc,
-  ) async {
+    Map<String, dynamic> doc, {
+    required Map<String, int> workflowStateDocStatus,
+  }) async {
     final rawTransitions = await _frappeService.callMethod(
       'frappe.model.workflow.get_transitions',
       args: {'doc': doc},
     );
-    return _parseWorkflowActions(rawTransitions);
-  }
-
-  static List<String> _parseWorkflowActions(dynamic rawTransitions) {
-    return rawTransitions is List
-        ? rawTransitions
-              .whereType<Map>()
-              .map((transition) => transition['action']?.toString() ?? '')
-              .where((action) => action.trim().isNotEmpty)
-              .toSet()
-              .toList()
-        : <String>[];
+    return inboxActionsFromWorkflowTransitions(
+      rawTransitions,
+      workflowStateDocStatus: workflowStateDocStatus,
+    );
   }
 
   Future<void> applyDocumentWorkflow({
@@ -10666,11 +11630,12 @@ class AppState with ChangeNotifier {
     required String name,
     required String action,
     String reason = '',
-    bool refreshAfterApply = true,
-    bool waitForComment = true,
+    bool refreshAfterApply = false,
+    bool waitForComment = false,
     Map<String, dynamic>? currentDocument,
   }) async {
     await _frappeService.ensureLoggedIn();
+    final total = Stopwatch()..start();
     final normalizedAction = action.trim();
     final actionLower = normalizedAction.toLowerCase();
     final isReject =
@@ -10681,13 +11646,33 @@ class AppState with ChangeNotifier {
     if (isReject && reason.trim().isEmpty) {
       throw Exception('Alasan reject/return wajib diisi.');
     }
+    final getWatch = Stopwatch()..start();
     final doc =
         currentDocument ?? await _frappeService.fetchDocument(doctype, name);
-    await _frappeService.callMethod(
-      'frappe.model.workflow.apply_workflow',
-      args: {'doc': doc, 'action': normalizedAction},
+    getWatch.stop();
+    FrappeService.logTiming(
+      'GET document $doctype $name (apply $normalizedAction)',
+      getWatch.elapsedMilliseconds,
     );
-    final decision = isReject ? 'REJECT' : 'APPROVE';
+    final workflowState = doc['workflow_state']?.toString().trim() ?? '';
+    final useNativeSubmit = actionLower == 'submit' && workflowState.isEmpty;
+    final postWatch = Stopwatch()..start();
+    if (useNativeSubmit) {
+      await _frappeService.submitDocument(doctype, name);
+    } else {
+      await _frappeService.callMethod(
+        'frappe.model.workflow.apply_workflow',
+        args: {'doc': doc, 'action': normalizedAction},
+      );
+    }
+    postWatch.stop();
+    FrappeService.logTiming(
+      'POST ${useNativeSubmit ? 'submit' : 'apply_workflow'} $doctype $name action=$normalizedAction',
+      postWatch.elapsedMilliseconds,
+    );
+    final decision = useNativeSubmit
+        ? 'SUBMIT'
+        : (isReject ? 'REJECT' : 'APPROVE');
     final content = [
       '$decision via $appDisplayName',
       'Action: $normalizedAction',
@@ -10726,6 +11711,10 @@ class AppState with ChangeNotifier {
     } else {
       unawaited(refresh.then<void>((_) {}).catchError((_) {}));
     }
+    FrappeService.logTiming(
+      'applyDocumentWorkflow total $doctype $name action=$normalizedAction',
+      total.elapsedMilliseconds,
+    );
   }
 
   Future<void> refreshSalesOrders() => fetchSalesOrdersFromFrappe();
@@ -10833,6 +11822,14 @@ class AppState with ChangeNotifier {
         : (limit < FrappeService.maxPageLength
               ? FrappeService.maxPageLength
               : limit);
+    final cacheKey = normalized.isEmpty
+        ? _itemOptionsCacheKey(flagField: flagField, limit: limit)
+        : null;
+    if (cacheKey != null) {
+      final cachedRows = await _readMasterRowsFromDb(cacheKey);
+      if (cachedRows != null) return cachedRows.take(limit).toList();
+    }
+
     final rows = await _fetchResourceWithFieldFallback(
       doctype: 'Item',
       fields: const [
@@ -10857,7 +11854,13 @@ class AppState with ChangeNotifier {
       orderBy: 'item_name asc, name asc',
       limit: fetchLimit,
     );
-    if (normalized.isEmpty) return rows.take(limit).toList();
+    if (normalized.isEmpty) {
+      final result = rows.take(limit).toList();
+      if (cacheKey != null) {
+        await _writeMasterRowsToDb(cacheKey, result);
+      }
+      return result;
+    }
 
     final needle = normalized.toLowerCase();
     return rows
@@ -10871,6 +11874,40 @@ class AppState with ChangeNotifier {
         })
         .take(limit)
         .toList();
+  }
+
+  Future<List<Map<String, dynamic>>?> _readMasterRowsFromDb(String key) async {
+    final json = await LocalAppDatabase.instance.readJson(key);
+    if (json == null) return null;
+    try {
+      final rows = json['rows'];
+      if (rows is! List) return null;
+      return rows
+          .whereType<Map>()
+          .map((row) => Map<String, dynamic>.from(row))
+          .toList();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _writeMasterRowsToDb(
+    String key,
+    List<Map<String, dynamic>> rows,
+  ) {
+    return LocalAppDatabase.instance.writeJson(key, {
+      'rows': rows,
+    }, ttl: _masterDataCacheTtl);
+  }
+
+  String _itemOptionsCacheKey({required String flagField, required int limit}) {
+    return _masterRowsCacheKey('items|$flagField|$limit');
+  }
+
+  String _masterRowsCacheKey(String name) {
+    final site = _frappeService.baseUrl.trim();
+    final user = _currentUser?.trim() ?? _frappeService.username?.trim() ?? '';
+    return [_masterDataCachePrefix, site, user, name.trim()].join('|');
   }
 
   Future<void> refreshInventoryForCompany(String company) async {
@@ -10897,11 +11934,14 @@ class AppState with ChangeNotifier {
     String? password,
     bool savePassword = true,
     String? baseUrl,
+    String? siteCode,
     String? siteName,
   }) async {
     final sp = await SharedPreferences.getInstance();
+    final passwordToSave =
+        (password != null && password.isNotEmpty) ? password : null;
     final shouldSavePassword =
-        savePassword || _rememberDevice || password != null;
+        _rememberDevice && savePassword && passwordToSave != null;
     final resolvedBaseUrl = _normalizeBaseUrl(
       baseUrl?.trim().isNotEmpty == true ? baseUrl! : _frappeService.baseUrl,
     );
@@ -10911,25 +11951,29 @@ class AppState with ChangeNotifier {
     final cfg = {
       'username': username,
       'baseUrl': resolvedBaseUrl,
+      if ((siteCode ?? _selectedSiteCode).trim().isNotEmpty)
+        'siteCode': (siteCode ?? _selectedSiteCode).trim().toUpperCase(),
       'siteName': _publicSiteName(
         baseUrl: resolvedBaseUrl,
         storedName: siteName?.trim().isNotEmpty == true
             ? siteName!.trim()
             : _selectedSiteName,
       ),
-      if (shouldSavePassword && password != null) 'password': password,
+      if (shouldSavePassword) 'password': passwordToSave,
     };
     await sp.setString(_prefsFrappeConfigKey, jsonEncode(cfg));
     await _saveFrappeSiteHistory(
       baseUrl: resolvedBaseUrl,
+      siteCode: cfg['siteCode'] ?? _selectedSiteCode,
       siteName: cfg['siteName']!,
     );
 
     _frappeService.baseUrl = resolvedBaseUrl;
     _frappeService.username = username;
+    _selectedSiteCode = cfg['siteCode'] ?? _selectedSiteCode;
     _selectedSiteName = cfg['siteName']!;
-    if (shouldSavePassword && password != null) {
-      _frappeService.password = password;
+    if (shouldSavePassword) {
+      _frappeService.password = passwordToSave;
     }
   }
 
@@ -10943,155 +11987,6 @@ class AppState with ChangeNotifier {
     } catch (error) {
       throw Exception('Gagal membaca konfigurasi site tersimpan: $error');
     }
-  }
-
-  Future<List<SalesOrder>> _fetchSalesOrderPage({
-    required int limitStart,
-  }) async {
-    final scopeFilters = await _salesDocumentScopeFilters('Sales Order');
-    final filters = <List<dynamic>>[
-      ...await _sellingDocumentFilters(
-        'transaction_date',
-        doctype: 'Sales Order',
-      ),
-      ...?_salesOrderFilters(_salesOrderStatus),
-      ...?scopeFilters,
-    ];
-    final data = await _fetchResourceWithFieldFallback(
-      doctype: 'Sales Order',
-      fields: const [
-        'name',
-        'owner',
-        'customer',
-        'customer_name',
-        'grand_total',
-        'status',
-        'workflow_state',
-        'docstatus',
-        'transaction_date',
-        'delivery_date',
-        'total_qty',
-        'per_delivered',
-        'per_billed',
-      ],
-      limit: _documentPageSize,
-      limitStart: limitStart,
-      orderBy: 'transaction_date desc, name desc',
-      filters: filters.isEmpty ? null : filters,
-      orFilters: _searchFilters(_salesOrderSearch, const [
-        'name',
-        'customer',
-        'customer_name',
-      ]),
-    );
-
-    var orders = data.map((item) => SalesOrder.fromJson(item)).toList();
-    if (scopeFilters == null) {
-      orders = await _filterSalesDocumentsByCurrentSalesPerson(
-        doctype: 'Sales Order',
-        docs: orders,
-        idOf: (order) => order.id,
-      );
-    }
-    orders = await _attachSalesOrderItems(orders);
-    return orders;
-  }
-
-  Future<List<DeliveryNote>> _fetchDeliveryNotePage({
-    required int limitStart,
-  }) async {
-    final scopeFilters = await _salesDocumentScopeFilters('Delivery Note');
-    final filters = <List<dynamic>>[
-      ...await _sellingDocumentFilters(
-        'posting_date',
-        doctype: 'Delivery Note',
-      ),
-      ...?_statusFilters(_deliveryNoteStatus),
-      ...?scopeFilters,
-    ];
-    final data = await _fetchResourceWithFieldFallback(
-      doctype: 'Delivery Note',
-      fields: const [
-        'name',
-        'owner',
-        'customer',
-        'customer_name',
-        'status',
-        'docstatus',
-        'posting_date',
-        'base_net_total',
-        'net_total',
-        'grand_total',
-        'total_qty',
-      ],
-      limit: _documentPageSize,
-      limitStart: limitStart,
-      orderBy: 'posting_date desc, name desc',
-      filters: filters,
-      orFilters: _searchFilters(_deliveryNoteSearch, const [
-        'name',
-        'customer',
-        'customer_name',
-      ]),
-    );
-    var docs = data.map(DeliveryNote.fromJson).toList();
-    if (scopeFilters == null) {
-      docs = await _filterSalesDocumentsByCurrentSalesPerson(
-        doctype: 'Delivery Note',
-        docs: docs,
-        idOf: (doc) => doc.id,
-      );
-    }
-    return docs;
-  }
-
-  Future<List<SalesInvoice>> _fetchSalesInvoicePage({
-    required int limitStart,
-  }) async {
-    final scopeFilters = await _salesDocumentScopeFilters('Sales Invoice');
-    final filters = <List<dynamic>>[
-      ...await _sellingDocumentFilters(
-        'posting_date',
-        doctype: 'Sales Invoice',
-      ),
-      ...?_statusFilters(_salesInvoiceStatus),
-      ...?scopeFilters,
-    ];
-    final data = await _fetchResourceWithFieldFallback(
-      doctype: 'Sales Invoice',
-      fields: const [
-        'name',
-        'owner',
-        'customer',
-        'customer_name',
-        'status',
-        'docstatus',
-        'posting_date',
-        'base_net_total',
-        'net_total',
-        'grand_total',
-        'outstanding_amount',
-        'due_date',
-      ],
-      limit: _documentPageSize,
-      limitStart: limitStart,
-      orderBy: 'posting_date desc, name desc',
-      filters: filters.isEmpty ? null : filters,
-      orFilters: _searchFilters(_salesInvoiceSearch, const [
-        'name',
-        'customer',
-        'customer_name',
-      ]),
-    );
-    var docs = data.map(SalesInvoice.fromJson).toList();
-    if (scopeFilters == null) {
-      docs = await _filterSalesDocumentsByCurrentSalesPerson(
-        doctype: 'Sales Invoice',
-        docs: docs,
-        idOf: (doc) => doc.id,
-      );
-    }
-    return docs;
   }
 
   List<List<dynamic>>? _statusFilters(String? status) {
@@ -11221,7 +12116,10 @@ class AppState with ChangeNotifier {
     try {
       rows = await _fetchAllResourcePages(
         doctype: 'Supplier',
-        fields: const ['name', 'is_internal_supplier'],
+        fields: const ['name'],
+        filters: [
+          ['is_internal_supplier', '=', internal ? 1 : 0],
+        ],
         maxRows: null,
       );
     } catch (_) {
@@ -11229,20 +12127,12 @@ class AppState with ChangeNotifier {
     }
 
     final ids = rows
-        .where(
-          (row) =>
-              NumParse.asInt(row['is_internal_supplier']) == (internal ? 1 : 0),
-        )
         .map((row) => row['name']?.toString() ?? '')
         .where((name) => name.trim().isNotEmpty)
         .toList();
     _buyingSupplierTypeIdsCacheKey = type;
     _buyingSupplierTypeIdsCache = ids;
     return ids;
-  }
-
-  List<List<dynamic>>? _salesOrderFilters(String? status) {
-    return _statusFilters(status);
   }
 
   List<List<dynamic>>? _searchFilters(String search, List<String> fields) {
@@ -11416,42 +12306,6 @@ class AppState with ChangeNotifier {
       ];
     }
     return _statusFilters(status);
-  }
-
-  Future<List<SalesOrder>> _attachSalesOrderItems(
-    List<SalesOrder> orders,
-  ) async {
-    if (orders.isEmpty) return orders;
-    try {
-      final rows = await _fetchAllResourcePages(
-        doctype: 'Sales Order Item',
-        fields: const [
-          'parent',
-          'item_code',
-          'item_name',
-          'qty',
-          'rate',
-          'warehouse',
-        ],
-        filters: [
-          ['parent', 'in', orders.map((order) => order.id).toList()],
-        ],
-        maxRows: 2000,
-      );
-      final grouped = <String, List<SalesOrderItem>>{};
-      for (final row in rows) {
-        final parent = row['parent']?.toString() ?? '';
-        if (parent.isEmpty) continue;
-        grouped.putIfAbsent(parent, () => []).add(SalesOrderItem.fromJson(row));
-      }
-      return orders
-          .map(
-            (order) => order.copyWith(items: grouped[order.id] ?? order.items),
-          )
-          .toList();
-    } catch (_) {
-      return orders;
-    }
   }
 
   Future<List<PurchaseOrder>> _attachPurchaseOrderItems(
@@ -12019,16 +12873,6 @@ class AppState with ChangeNotifier {
       rates.putIfAbsent(code, () => rate);
     }
   }
-}
-
-class _SalesCustomerDocumentSpec {
-  final String doctype;
-  final String dateField;
-
-  const _SalesCustomerDocumentSpec({
-    required this.doctype,
-    required this.dateField,
-  });
 }
 
 class _InactiveDocumentSpec {

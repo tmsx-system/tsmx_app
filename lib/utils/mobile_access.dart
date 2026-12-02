@@ -7,7 +7,13 @@ class MobileAccess {
   final String role;
   final MobileBoot? boot;
 
-  const MobileAccess({required this.role, this.boot});
+  final Set<String>? permissionModules;
+
+  const MobileAccess({
+    required this.role,
+    this.boot,
+    this.permissionModules,
+  });
 
   bool get hasBoot => boot != null;
   String get normalizedRole => MobileRoleRegistry.normalizeRoleProfile(role);
@@ -34,6 +40,7 @@ class MobileAccess {
   bool get isPlantationSupervisor =>
       normalizedRole == MobileRole.plantationSupervisor;
   bool get shouldScopeSalesData => isSalesUser;
+
   bool get canSelectAnyEmployee =>
       MobileRoleRegistry.isFullAccessRole(normalizedRole);
 
@@ -43,12 +50,47 @@ class MobileAccess {
   }
 
   Set<String> get enabledModules {
-    final bootModules = boot?.modules ?? const <String>{};
-    final roleModules = MobileRoleRegistry.modulesForRole(normalizedRole);
-    if (boot != null && bootModules.isNotEmpty) {
-      return {...roleModules, ...bootModules};
+    Set<String> modules;
+    if (MobileRoleRegistry.isFullAccessRole(normalizedRole)) {
+      modules = MobileRoleRegistry.fullAccessModules();
+    } else if (permissionModules != null) {
+      modules = {...permissionModules!, MobileModule.dashboard};
+    } else {
+      modules = {MobileModule.dashboard};
     }
 
-    return roleModules;
+    const locked = {
+      MobileModule.finance,
+      MobileModule.accounting,
+      MobileModule.logistics,
+    };
+    if (MobileRoleRegistry.canUseFinanceAccounting(normalizedRole)) {
+      modules = {...modules, ...locked};
+    } else {
+      modules = modules.difference(locked);
+    }
+    return modules;
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! MobileAccess) return false;
+    return normalizedRole == other.normalizedRole &&
+        _sameStringSet(enabledModules, other.enabledModules) &&
+        identical(boot, other.boot);
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    normalizedRole,
+    Object.hashAll(enabledModules.toList()..sort()),
+    boot,
+  );
+
+  static bool _sameStringSet(Set<String> a, Set<String> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    return a.containsAll(b);
   }
 }

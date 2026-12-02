@@ -1,11 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import '../../state/app_state.dart';
+import '../../state/selling/delivery_note_state.dart';
+import '../../state/selling/sales_invoice_state.dart';
+import '../../state/selling/sales_order_state.dart';
+import '../../state/selling/selling_filter_state.dart';
+import '../../state/selling/selling_summary_state.dart';
 import '../../theme/app_colors.dart';
-import '../sales/shared/sales_ui.dart';
-import '../sales/delivery_note/delivery_note_panel.dart';
-import '../sales/sales_invoice/sales_invoice_panel.dart';
-import '../sales/sales_order/sales_order_panel.dart';
+import '../../widgets/erp/erp_item_autocomplete_field.dart';
+import '../selling/shared/sales_ui.dart';
+import '../selling/delivery_note/delivery_note_panel.dart';
+import '../selling/sales_invoice/sales_invoice_panel.dart';
+import '../selling/sales_order/sales_order_panel.dart';
 
 const _defaultSellingSegmentIds = ['so', 'dn', 'si'];
 
@@ -65,11 +70,12 @@ class SellingTabState extends State<SellingTab>
     _tabController!.addListener(_handleTabChanged);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final appState = context.read<AppState>();
+      final sellingState = context.read<SellingFilterState>();
+      final summaryState = context.read<SellingSummaryState>();
 
-      appState.loadSellingFilterOptions();
-      appState.refreshSellingSummaries(documentType: _activeDocumentType);
-      _ensureActiveDocumentLoaded(appState);
+      sellingState.loadSellingFilterOptions();
+      summaryState.refreshSellingSummaries(documentType: _activeDocumentType);
+      _ensureActiveDocumentLoaded();
     });
   }
 
@@ -107,31 +113,35 @@ class SellingTabState extends State<SellingTab>
 
     widget.onSegmentChanged?.call(id);
 
-    final appState = context.read<AppState>();
-    appState.refreshSellingSummaries(documentType: _activeDocumentType);
-    _ensureActiveDocumentLoaded(appState);
+    context.read<SellingSummaryState>().refreshSellingSummaries(
+      documentType: _activeDocumentType,
+    );
+    _ensureActiveDocumentLoaded();
   }
 
-  void _ensureActiveDocumentLoaded(AppState appState) {
+  void _ensureActiveDocumentLoaded() {
     final controller = _tabController;
     final id = _allowedSegments[controller?.index ?? _initialIndex];
     switch (id) {
       case 'dn':
-        if (appState.deliveryNotes.isEmpty) {
-          appState.refreshDeliveryNotes();
+        final state = context.read<DeliveryNoteState>();
+        if (state.deliveryNotes.isEmpty) {
+          state.refreshDeliveryNotes();
         }
         break;
 
       case 'si':
-        if (appState.salesInvoices.isEmpty) {
-          appState.refreshSalesInvoices();
+        final state = context.read<SalesInvoiceState>();
+        if (state.salesInvoices.isEmpty) {
+          state.refreshSalesInvoices();
         }
         break;
 
       case 'so':
       default:
-        if (appState.salesOrders.isEmpty) {
-          appState.refreshSalesOrders();
+        final state = context.read<SalesOrderState>();
+        if (state.salesOrders.isEmpty) {
+          state.refreshSalesOrders();
         }
         break;
     }
@@ -141,17 +151,17 @@ class SellingTabState extends State<SellingTab>
     final controller = _tabController;
     if (controller == null) return;
 
-    final appState = context.read<AppState>();
+    final summaryState = context.read<SellingSummaryState>();
 
     await Future.wait([
-      appState.refreshSellingSummaries(
+      summaryState.refreshSellingSummaries(
         forceRemote: true,
         documentType: _activeDocumentType,
       ),
       switch (_allowedSegments[controller.index]) {
-        'dn' => appState.refreshDeliveryNotes(),
-        'si' => appState.refreshSalesInvoices(),
-        _ => appState.refreshSalesOrders(),
+        'dn' => context.read<DeliveryNoteState>().refreshDeliveryNotes(),
+        'si' => context.read<SalesInvoiceState>().refreshSalesInvoices(),
+        _ => context.read<SalesOrderState>().refreshSalesOrders(),
       },
     ]);
   }
@@ -160,33 +170,33 @@ class SellingTabState extends State<SellingTab>
     final controller = _tabController;
     if (controller == null) return;
 
-    final appState = context.read<AppState>();
     final id = _allowedSegments[controller.index];
 
     switch (id) {
       case 'dn':
-        appState.loadMoreDeliveryNotes();
+        context.read<DeliveryNoteState>().loadMoreDeliveryNotes();
         break;
 
       case 'si':
-        appState.loadMoreSalesInvoices();
+        context.read<SalesInvoiceState>().loadMoreSalesInvoices();
         break;
 
       case 'so':
       default:
-        appState.loadMoreSalesOrders();
+        context.read<SalesOrderState>().loadMoreSalesOrders();
         break;
     }
   }
 
   Future<void> _openSellingPeriodFilter() async {
-    final appState = context.read<AppState>();
+    final sellingState = context.read<SellingFilterState>();
+    final summaryState = context.read<SellingSummaryState>();
     final salesGroupFilter =
-        appState.sellingCustomerTypeFilter == 'all' ||
-            appState.sellingSalesGroups.contains(
-              appState.sellingCustomerTypeFilter,
+        sellingState.sellingCustomerTypeFilter == 'all' ||
+            sellingState.sellingSalesGroups.contains(
+              sellingState.sellingCustomerTypeFilter,
             )
-        ? appState.sellingCustomerTypeFilter
+        ? sellingState.sellingCustomerTypeFilter
         : 'all';
 
     final result = await showModalBottomSheet<_SellingPeriodFilterValue>(
@@ -198,36 +208,50 @@ class SellingTabState extends State<SellingTab>
         borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
       ),
       builder: (context) => _SellingPeriodFilterSheet(
-        initialMonth: appState.sellingPeriodMonth,
-        initialYear: appState.sellingPeriodYear,
-        initialCompany: appState.sellingCompanyFilter,
+        initialMonth: sellingState.sellingPeriodMonth,
+        initialYear: sellingState.sellingPeriodYear,
+        initialCompany: sellingState.sellingCompanyFilter,
         initialSalesGroup: salesGroupFilter,
-        companies: appState.sellingCompanies,
-        salesGroups: appState.sellingSalesGroups,
-        lockSalesPerson: appState.mobileAccess.shouldScopeSalesData,
-        loading: appState.isOrderSummaryLoading,
+        companies: sellingState.sellingCompanies,
+        salesGroups: sellingState.sellingSalesGroups,
+        lockSalesPerson: false,
+        loading: summaryState.isOrderSummaryLoading,
       ),
     );
     if (result == null || !mounted) return;
 
-    await context.read<AppState>().setSellingPeriod(
+    context.read<SellingFilterState>().setSellingPeriod(
       year: result.year,
       month: result.month,
       company: result.company,
       customerType: result.salesGroup,
       documentType: _activeDocumentType,
     );
+    if (!mounted) return;
+    await Future.wait([
+      context.read<SellingSummaryState>().refreshSellingSummaries(
+        documentType: _activeDocumentType,
+      ),
+      switch (_activeDocumentType) {
+        'Delivery Note' =>
+          context.read<DeliveryNoteState>().refreshDeliveryNotes(),
+        'Sales Invoice' =>
+          context.read<SalesInvoiceState>().refreshSalesInvoices(),
+        _ => context.read<SalesOrderState>().refreshSalesOrders(),
+      },
+    ]);
   }
 
   @override
   Widget build(BuildContext context) {
-    final appState = context.watch<AppState>();
+    final sellingState = context.watch<SellingFilterState>();
+    final summaryState = context.watch<SellingSummaryState>();
     final salesGroupFilter =
-        appState.sellingCustomerTypeFilter == 'all' ||
-            appState.sellingSalesGroups.contains(
-              appState.sellingCustomerTypeFilter,
+        sellingState.sellingCustomerTypeFilter == 'all' ||
+            sellingState.sellingSalesGroups.contains(
+              sellingState.sellingCustomerTypeFilter,
             )
-        ? appState.sellingCustomerTypeFilter
+        ? sellingState.sellingCustomerTypeFilter
         : 'all';
 
     final controller = _tabController;
@@ -255,15 +279,12 @@ class SellingTabState extends State<SellingTab>
                 padding: SalesUi.screenPaddingOf(context),
                 children: [
                   _SellingPeriodFilterBar(
-                    selectedYear: appState.sellingPeriodYear,
-                    selectedMonth: appState.sellingPeriodMonth,
-                    selectedCompany: appState.sellingCompanyFilter,
-                    selectedSalesGroup:
-                        appState.mobileAccess.shouldScopeSalesData
-                        ? 'all'
-                        : salesGroupFilter,
-                    lockSalesPerson: appState.mobileAccess.shouldScopeSalesData,
-                    loading: appState.isOrderSummaryLoading,
+                    selectedYear: sellingState.sellingPeriodYear,
+                    selectedMonth: sellingState.sellingPeriodMonth,
+                    selectedCompany: sellingState.sellingCompanyFilter,
+                    selectedSalesGroup: salesGroupFilter,
+                    lockSalesPerson: false,
+                    loading: summaryState.isOrderSummaryLoading,
                     onOpenFilter: _openSellingPeriodFilter,
                   ),
 
@@ -329,12 +350,12 @@ class _SellingPeriodFilterBar extends StatelessWidget {
         ? '$selectedYear'
         : '${_monthName(selectedMonth)} $selectedYear';
     final companyLabel = selectedCompany.trim().isEmpty
-        ? 'Semua Company'
+        ? 'Semua perusahaan'
         : selectedCompany.trim();
     final salesGroupLabel = lockSalesPerson
         ? 'Sales login'
         : selectedSalesGroup.trim().isEmpty || selectedSalesGroup == 'all'
-        ? 'All Sales Group'
+        ? 'Semua sales group'
         : selectedSalesGroup.trim();
 
     return Container(
@@ -586,48 +607,42 @@ class _SellingPeriodFilterSheetState extends State<_SellingPeriodFilterSheet> {
                     : (value) => setState(() => _year = value ?? _year),
               ),
               const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                initialValue: selectedCompany,
-                isExpanded: true,
+              ErpSearchableFilterField(
+                label: 'Perusahaan',
+                selectedId: selectedCompany,
                 decoration: const InputDecoration(
-                  labelText: 'Company',
+                  labelText: 'Perusahaan',
                   prefixIcon: Icon(Icons.business_rounded, size: 18),
                 ),
-                items: [
-                  const DropdownMenuItem(
-                    value: '',
-                    child: Text('Semua Company'),
-                  ),
+                allLabel: 'Semua perusahaan',
+                options: [
                   for (final company in companies)
-                    DropdownMenuItem(
-                      value: company,
-                      child: Text(company, overflow: TextOverflow.ellipsis),
-                    ),
+                    ErpItemOption(id: company, label: company),
                 ],
-                onChanged: widget.loading
-                    ? null
+                onSelected: widget.loading
+                    ? (_) {}
                     : (value) => setState(() => _company = value ?? ''),
               ),
               if (!widget.lockSalesPerson) ...[
                 const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  initialValue: selectedSalesGroup,
-                  isExpanded: true,
+                ErpSearchableFilterField(
+                  label: 'Sales Group',
+                  selectedId: selectedSalesGroup == 'all'
+                      ? null
+                      : selectedSalesGroup,
                   decoration: const InputDecoration(
                     labelText: 'Sales Group',
                     prefixIcon: Icon(Icons.account_tree_rounded, size: 18),
                   ),
-                  items: [
-                    const DropdownMenuItem(value: 'all', child: Text('All')),
+                  allLabel: 'Semua',
+                  options: [
                     for (final group in widget.salesGroups)
-                      DropdownMenuItem(
-                        value: group,
-                        child: Text(group, overflow: TextOverflow.ellipsis),
-                      ),
+                      ErpItemOption(id: group, label: group),
                   ],
-                  onChanged: widget.loading
-                      ? null
-                      : (value) => setState(() => _salesGroup = value ?? 'all'),
+                  onSelected: widget.loading
+                      ? (_) {}
+                      : (value) =>
+                            setState(() => _salesGroup = value ?? 'all'),
                 ),
               ],
               const SizedBox(height: 18),
@@ -636,7 +651,7 @@ class _SellingPeriodFilterSheetState extends State<_SellingPeriodFilterSheet> {
                   Expanded(
                     child: OutlinedButton(
                       onPressed: widget.loading ? null : _reset,
-                      child: const Text('Reset'),
+                      child: const Text('Atur ulang'),
                     ),
                   ),
                   const SizedBox(width: 10),

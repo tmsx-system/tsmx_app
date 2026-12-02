@@ -88,16 +88,23 @@ class _ErpItemAutocompleteFieldState extends State<ErpItemAutocompleteField> {
     widget.onSelected(selected.id);
   }
 
+  bool get _canOpenPicker =>
+      widget.onSearch != null || widget.options.isNotEmpty;
+
   @override
   Widget build(BuildContext context) {
     return TextFormField(
       controller: _displayController,
       readOnly: true,
-      onTap: widget.options.isEmpty ? null : _openPicker,
+      onTap: _canOpenPicker ? _openPicker : null,
       decoration: widget.decoration.copyWith(
         labelText: widget.label,
         suffixIcon: widget.selectedId == null || widget.selectedId!.isEmpty
-            ? const Icon(Icons.search_rounded)
+            ? IconButton(
+                tooltip: 'Cari ${widget.label}',
+                onPressed: _canOpenPicker ? _openPicker : null,
+                icon: const Icon(Icons.search_rounded),
+              )
             : IconButton(
                 tooltip: 'Bersihkan pilihan',
                 onPressed: () => widget.onSelected(null),
@@ -105,6 +112,63 @@ class _ErpItemAutocompleteFieldState extends State<ErpItemAutocompleteField> {
               ),
       ),
       validator: (_) => widget.validator?.call(widget.selectedId),
+    );
+  }
+}
+
+class ErpSearchableFilterField extends StatelessWidget {
+  static const allId = '__all__';
+
+  final String label;
+  final String? selectedId;
+  final List<ErpItemOption> options;
+  final ValueChanged<String?> onSelected;
+  final InputDecoration decoration;
+  final String? allLabel;
+  final Future<List<ErpItemOption>> Function(String query)? onSearch;
+
+  const ErpSearchableFilterField({
+    super.key,
+    required this.label,
+    required this.selectedId,
+    required this.options,
+    required this.onSelected,
+    required this.decoration,
+    this.allLabel,
+    this.onSearch,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final items = [
+      if (allLabel != null) ErpItemOption(id: allId, label: allLabel!),
+      ...options,
+    ];
+    final selected = (selectedId == null || selectedId!.isEmpty)
+        ? (allLabel != null ? allId : selectedId)
+        : selectedId;
+    return ErpItemAutocompleteField(
+      label: label,
+      selectedId: selected,
+      options: items,
+      decoration: decoration,
+      onSearch: onSearch == null
+          ? null
+          : (query) async {
+              final rows = await onSearch!(query);
+              return [
+                if (allLabel != null) ErpItemOption(id: allId, label: allLabel!),
+                ...rows,
+              ];
+            },
+      onSelected: (value) {
+        if (allLabel != null &&
+            (value == null || value.isEmpty || value == allId)) {
+          onSelected(null);
+        } else {
+          onSelected(value);
+        }
+      },
     );
   }
 }
@@ -134,50 +198,69 @@ class _ErpItemSearchSheetState extends State<_ErpItemSearchSheet> {
   int _searchGeneration = 0;
 
   @override
+  void initState() {
+    super.initState();
+    if (widget.onSearch != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_runRemoteSearch(''));
+      });
+    }
+  }
+
+  @override
   void dispose() {
     _searchDebounce?.cancel();
     _searchController.dispose();
     super.dispose();
   }
 
-  void _onQueryChanged(String value) {
-    setState(() {});
+  Future<void> _runRemoteSearch(String query) async {
     final remoteSearch = widget.onSearch;
     if (remoteSearch == null) return;
+    final generation = ++_searchGeneration;
+    setState(() => _searching = true);
+    try {
+      final rows = await remoteSearch(query);
+      if (!mounted || generation != _searchGeneration) return;
+      setState(() => _remoteOptions = rows);
+    } catch (_) {
+      if (!mounted || generation != _searchGeneration) return;
+      setState(() => _remoteOptions = const []);
+    } finally {
+      if (mounted && generation == _searchGeneration) {
+        setState(() => _searching = false);
+      }
+    }
+  }
+
+  void _onQueryChanged(String value) {
+    setState(() {});
+    if (widget.onSearch == null) return;
 
     final query = value.trim();
     _searchDebounce?.cancel();
-    if (query.isEmpty) {
-      setState(() {
-        _remoteOptions = const [];
-        _searching = false;
-      });
-      return;
-    }
-
-    final generation = ++_searchGeneration;
-    _searchDebounce = Timer(const Duration(milliseconds: 280), () async {
+    _searchDebounce = Timer(const Duration(milliseconds: 280), () {
       if (!mounted) return;
-      setState(() => _searching = true);
-      try {
-        final rows = await remoteSearch(query);
-        if (!mounted || generation != _searchGeneration) return;
-        setState(() => _remoteOptions = rows);
-      } catch (_) {
-        if (!mounted || generation != _searchGeneration) return;
-        setState(() => _remoteOptions = const []);
-      } finally {
-        if (mounted && generation == _searchGeneration) {
-          setState(() => _searching = false);
-        }
-      }
+      unawaited(_runRemoteSearch(query));
     });
   }
 
   List<ErpItemOption> _filteredOptions() {
     final query = _searchController.text.trim().toLowerCase();
-    if (widget.onSearch != null && query.isNotEmpty) {
-      return _remoteOptions.take(80).toList();
+    if (widget.onSearch != null) {
+      if (_remoteOptions.isNotEmpty) {
+        return _remoteOptions.take(80).toList();
+      }
+      // Fallback: show local options while remote is empty/loading/failed.
+      if (query.isEmpty) return widget.options.take(80).toList();
+      return widget.options
+          .where(
+            (option) =>
+                option.id.toLowerCase().contains(query) ||
+                option.label.toLowerCase().contains(query),
+          )
+          .take(80)
+          .toList();
     }
     final source = query.isEmpty
         ? widget.options
@@ -274,10 +357,18 @@ class _ErpItemSearchSheetState extends State<_ErpItemSearchSheet> {
                               icon: const Icon(Icons.close_rounded),
                             ),
                       filled: true,
-                      fillColor: AppColors.background,
+                      fillColor: AppColors.white,
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(14),
-                        borderSide: BorderSide.none,
+                        borderSide: const BorderSide(color: AppColors.border),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide: const BorderSide(color: AppColors.border),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide: const BorderSide(color: AppColors.primary, width: 1.4),
                       ),
                     ),
                   ),

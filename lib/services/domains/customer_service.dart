@@ -106,148 +106,69 @@ class CustomerService {
   Future<List<SalesCustomerOption>> fetchSalesCustomers({
     String? salesPerson,
   }) async {
-    if (salesPerson?.trim().isNotEmpty == true) {
-      final fromSalesTeamRows = await _fetchCustomersBySalesTeamRows(
-        salesPerson!.trim(),
-      );
-      if (fromSalesTeamRows.isNotEmpty) return fromSalesTeamRows;
-      final scoped = await _fetchCustomersByChildTableFilter(
-        salesPerson.trim(),
-      );
-      if (scoped.isNotEmpty) return scoped;
-      return _fetchCustomersByDetailSalesTeam(salesPerson.trim());
-    }
-    return _fetchPermittedCustomers();
+    final customers = await _fetchPermittedCustomers(salesPerson: salesPerson);
+    return _withSalesPerson(customers, salesPerson);
   }
 
-  Future<List<SalesCustomerOption>> _fetchCustomersBySalesTeamRows(
-    String salesPerson,
-  ) async {
-    try {
-      final rows = await _frappe.fetchResource(
-        'Sales Team',
-        fields: const [
-          'parent',
-          'sales_person',
-          'allocated_percentage',
-          'commission_rate',
-        ],
-        filters: [
-          ['parenttype', '=', 'Customer'],
-          ['sales_person', '=', salesPerson],
-        ],
-        orderBy: 'parent asc',
-        limit: 2000,
-      );
-      final teamByCustomer = <String, List<Map<String, dynamic>>>{};
-      for (final rawRow in rows) {
-        final customer = rawRow['parent']?.toString().trim() ?? '';
-        if (customer.isEmpty) continue;
-        teamByCustomer.putIfAbsent(customer, () => []).add({
-          'sales_person': salesPerson,
-          'allocated_percentage':
-              NumParse.asDouble(rawRow['allocated_percentage']) > 0
-              ? NumParse.asDouble(rawRow['allocated_percentage'])
-              : 100,
-          if (rawRow['commission_rate'] != null)
-            'commission_rate': rawRow['commission_rate'],
-        });
-      }
-      if (teamByCustomer.isEmpty) return const [];
-
-      final customers = await _fetchPermittedCustomers(
-        customerIds: teamByCustomer.keys.toSet(),
-      );
-      return customers
-          .map(
-            (customer) => customer.copyWithSalesTeam(
-              teamByCustomer[customer.id] ?? const [],
-            ),
-          )
-          .where((customer) => customer.salesTeam.isNotEmpty)
-          .toList();
-    } catch (_) {
-      return const [];
-    }
-  }
-
-  Future<List<SalesCustomerOption>> _fetchCustomersByChildTableFilter(
-    String salesPerson,
-  ) async {
-    try {
-      final rows = await _frappe.fetchResource(
-        'Customer',
-        fields: const ['name', 'customer_name', 'primary_address'],
-        filters: [
-          ['Sales Team', 'sales_person', '=', salesPerson],
-        ],
-        orderBy: 'customer_name asc',
-        limit: 500,
-      );
-      return rows
-          .map(SalesCustomerOption.fromJson)
-          .where((customer) => customer.id.isNotEmpty)
-          .map(
-            (customer) => customer.copyWithSalesTeam([
-              {'sales_person': salesPerson, 'allocated_percentage': 100},
-            ]),
-          )
-          .toList();
-    } catch (_) {
-      return const [];
-    }
-  }
-
-  Future<List<SalesCustomerOption>> _fetchPermittedCustomers({
-    Set<String> customerIds = const {},
+  Future<List<SalesCustomerOption>> searchSalesCustomers(
+    String query, {
+    String? salesPerson,
   }) async {
+    final q = query.trim();
+    if (q.isEmpty) return fetchSalesCustomers(salesPerson: salesPerson);
+    final person = salesPerson?.trim() ?? '';
     final rows = await _frappe.fetchResource(
       'Customer',
       fields: const ['name', 'customer_name', 'primary_address'],
-      filters: customerIds.isEmpty
-          ? null
-          : [
-              ['name', 'in', customerIds.toList()],
-            ],
+      filters: [
+        if (person.isNotEmpty) ['Sales Team', 'sales_person', '=', person],
+      ],
+      orFilters: [
+        ['name', 'like', '%$q%'],
+        ['customer_name', 'like', '%$q%'],
+      ],
       orderBy: 'customer_name asc',
+      limit: 80,
+    );
+    final customers = rows
+        .map(SalesCustomerOption.fromJson)
+        .where((customer) => customer.id.isNotEmpty)
+        .toList();
+    return _withSalesPerson(customers, salesPerson);
+  }
+
+  List<SalesCustomerOption> _withSalesPerson(
+    List<SalesCustomerOption> customers,
+    String? salesPerson,
+  ) {
+    final person = salesPerson?.trim() ?? '';
+    if (person.isEmpty) return customers;
+    return customers
+        .map(
+          (customer) => customer.copyWithSalesTeam([
+            {'sales_person': person, 'allocated_percentage': 100},
+          ]),
+        )
+        .toList();
+  }
+
+  Future<List<SalesCustomerOption>> _fetchPermittedCustomers({
+    String? salesPerson,
+  }) async {
+    final person = salesPerson?.trim() ?? '';
+    final rows = await _frappe.fetchResource(
+      'Customer',
+      fields: const ['name', 'customer_name', 'primary_address'],
+      filters: [
+        if (person.isNotEmpty) ['Sales Team', 'sales_person', '=', person],
+      ],
+      orderBy: 'customer_name asc',
+      limit: 2000,
     );
     return rows
         .map(SalesCustomerOption.fromJson)
         .where((customer) => customer.id.isNotEmpty)
         .toList();
-  }
-
-  Future<List<SalesCustomerOption>> _fetchCustomersByDetailSalesTeam(
-    String salesPerson,
-  ) async {
-    final customers = await _fetchPermittedCustomers();
-    final scoped = <SalesCustomerOption>[];
-    for (final customer in customers) {
-      try {
-        final doc = await _frappe.fetchDocument('Customer', customer.id);
-        final salesTeam = doc['sales_team'];
-        if (salesTeam is! List) continue;
-        final rows = <Map<String, dynamic>>[];
-        for (final raw in salesTeam) {
-          if (raw is! Map) continue;
-          final row = Map<String, dynamic>.from(raw);
-          if (row['sales_person']?.toString().trim() != salesPerson) continue;
-          rows.add({
-            'sales_person': row['sales_person'],
-            'allocated_percentage':
-                NumParse.asDouble(row['allocated_percentage']) > 0
-                ? NumParse.asDouble(row['allocated_percentage'])
-                : 100,
-            if (row['commission_rate'] != null)
-              'commission_rate': row['commission_rate'],
-          });
-        }
-        if (rows.isNotEmpty) scoped.add(customer.copyWithSalesTeam(rows));
-      } catch (_) {
-        continue;
-      }
-    }
-    return scoped;
   }
 
   Future<CustomerSalesInsight> fetchSalesInsight(
@@ -257,24 +178,6 @@ class CustomerService {
     final customerDoc = await _frappe.fetchDocument('Customer', customer);
     final priceList = customerDoc['default_price_list']?.toString() ?? '';
     final customerGroup = customerDoc['customer_group']?.toString() ?? '';
-    var companyCurrency = '';
-    var priceListCurrency = '';
-    if (company?.isNotEmpty == true) {
-      try {
-        final companyDoc = await _frappe.fetchDocument('Company', company!);
-        companyCurrency =
-            companyDoc['default_currency']?.toString() ??
-            companyDoc['currency']?.toString() ??
-            '';
-      } catch (_) {}
-    }
-    if (priceList.isNotEmpty) {
-      try {
-        final doc = await _frappe.fetchDocument('Price List', priceList);
-        priceListCurrency = doc['currency']?.toString() ?? '';
-      } catch (_) {}
-    }
-
     var creditLimit = 0.0;
     final creditLimits = customerDoc['credit_limits'];
     if (creditLimits is List) {
@@ -286,20 +189,22 @@ class CustomerService {
         }
       }
     }
-    final invoices = await _frappe.fetchResource(
-      'Sales Invoice',
-      fields: const ['name', 'outstanding_amount'],
-      filters: [
-        ['customer', '=', customer],
-        if (company?.isNotEmpty == true) ['company', '=', company],
-        ['docstatus', '=', 1],
-        ['outstanding_amount', '>', 0],
-      ],
-    );
-    final depositBalance = await _fetchCustomerDepositBalance(
-      customer,
-      company: company,
-    );
+    final (companyCurrency, priceListCurrency, invoices, depositBalance) =
+        await (
+          _customerCompanyCurrency(company),
+          _customerPriceListCurrency(priceList),
+          _frappe.fetchResource(
+            'Sales Invoice',
+            fields: const ['name', 'outstanding_amount'],
+            filters: [
+              ['customer', '=', customer],
+              if (company?.isNotEmpty == true) ['company', '=', company],
+              ['docstatus', '=', 1],
+              ['outstanding_amount', '>', 0],
+            ],
+          ),
+          _fetchCustomerDepositBalance(customer, company: company),
+        ).wait;
 
     return CustomerSalesInsight(
       creditLimit: creditLimit,
@@ -314,6 +219,28 @@ class CustomerService {
       priceListCurrency: priceListCurrency,
       customerGroup: customerGroup,
     );
+  }
+
+  Future<String> _customerCompanyCurrency(String? company) async {
+    if (company == null || company.isEmpty) return '';
+    try {
+      final companyDoc = await _frappe.fetchDocument('Company', company);
+      return companyDoc['default_currency']?.toString() ??
+          companyDoc['currency']?.toString() ??
+          '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  Future<String> _customerPriceListCurrency(String priceList) async {
+    if (priceList.isEmpty) return '';
+    try {
+      final doc = await _frappe.fetchDocument('Price List', priceList);
+      return doc['currency']?.toString() ?? '';
+    } catch (_) {
+      return '';
+    }
   }
 
   Future<double> _fetchCustomerDepositBalance(
