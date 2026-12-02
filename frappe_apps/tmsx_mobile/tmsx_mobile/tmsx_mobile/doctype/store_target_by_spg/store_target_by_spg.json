@@ -1,0 +1,33 @@
+{
+  "actions": [],
+  "allow_rename": 0,
+  "autoname": "format:TMSX-ST-.YY.-.MM.-.#####",
+  "creation": "2026-12-02 00:00:00.000000",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "field_order": ["company", "customer", "period", "target_items"],
+  "fields": [
+    {"fieldname": "company", "fieldtype": "Link", "in_list_view": 1, "in_standard_filter": 1, "label": "Company", "options": "Company", "reqd": 1},
+    {"fieldname": "customer", "fieldtype": "Link", "in_list_view": 1, "in_standard_filter": 1, "label": "Customer", "options": "Customer", "reqd": 1},
+    {"fieldname": "period", "fieldtype": "Date", "in_list_view": 1, "label": "Period", "reqd": 1},
+    {"fieldname": "target_items", "fieldtype": "Table", "label": "Target Items", "options": "Store Target Item By SPG", "reqd": 1}
+  ],
+  "is_submittable": 1,
+  "links": [],
+  "modified": "2026-12-02 00:00:00.000000",
+  "modified_by": "Administrator",
+  "module": "TMSX Mobile",
+  "name": "Store Target By SPG",
+  "naming_rule": "Expression",
+  "owner": "Administrator",
+  "permissions": [
+    {"create": 1, "delete": 1, "email": 1, "export": 1, "print": 1, "read": 1, "report": 1, "role": "System Manager", "share": 1, "submit": 1, "write": 1},
+    {"create": 1, "read": 1, "report": 1, "role": "Sales Manager", "submit": 1, "write": 1},
+    {"read": 1, "report": 1, "role": "SPG", "select": 1}
+  ],
+  "sort_field": "modified",
+  "sort_order": "DESC",
+  "states": [],
+  "title_field": "customer",
+  "track_changes": 1
+}

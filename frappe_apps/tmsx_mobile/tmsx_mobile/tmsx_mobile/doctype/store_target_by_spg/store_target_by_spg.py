@@ -1,5 +1,5 @@
 from frappe.model.document import Document
 
 
-class SPGScheduleCustomer(Document):
+class StoreTargetBySPG(Document):
     pass

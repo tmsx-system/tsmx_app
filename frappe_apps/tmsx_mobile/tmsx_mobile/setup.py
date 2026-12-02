@@ -90,7 +90,7 @@ DEFAULT_ROLE_MODULES = {
 
 WORKSPACE_SHORTCUTS = [
     {
-        "label": "Mobile Settings",
+        "label": "TMSX App",
         "type": "DocType",
         "link_to": "TMSX Mobile Settings",
         "color": "Green",
@@ -152,9 +152,10 @@ WORKSPACE_LINK_GROUPS = [
         "links": [
             ("Sales Visit", "DocType", "Sales Visit"),
             ("SPG Visit", "DocType", "SPG Visit"),
+            ("SPG Assignment", "DocType", "SPG Assignment"),
+            ("Store Target By SPG", "DocType", "Store Target By SPG"),
             ("SPG Daily Activity", "DocType", "SPG Daily Activity"),
             ("SPG Daily Report", "DocType", "SPG Daily Report"),
-            ("SPG Schedule", "DocType", "SPG Schedule"),
             ("Sales Order", "DocType", "Sales Order"),
             ("Sales Invoice", "DocType", "Sales Invoice"),
             ("Delivery Note", "DocType", "Delivery Note"),
@@ -200,7 +201,6 @@ WORKSPACE_LINK_GROUPS = [
         "icon": "truck",
         "links": [
             ("Delivery Activity Log", "DocType", "Delivery Activity Log"),
-            ("Delivery Tracking Point", "DocType", "Delivery Tracking Point"),
             ("Delivery Trip", "DocType", "Delivery Trip"),
             ("Vehicle", "DocType", "Vehicle"),
             ("Driver", "DocType", "Driver"),
@@ -578,9 +578,10 @@ MOBILE_ROLE_DOCTYPE_PERMISSIONS = {
         "UOM": {"read": 1, "select": 1},
         "Employee Checkin": {"read": 1, "select": 1, "create": 1, "write": 1},
         "File": {"read": 1, "select": 1, "create": 1, "write": 1},
-        "SPG Schedule": {"read": 1, "select": 1},
-        "SPG Schedule Customer": {"read": 1, "select": 1},
-        "SPG Schedule Employee": {"read": 1, "select": 1},
+        "SPG Assignment": {"read": 1, "select": 1},
+        "SPG Assignment Item": {"read": 1, "select": 1},
+        "Store Target By SPG": {"read": 1, "select": 1},
+        "Store Target Item By SPG": {"read": 1, "select": 1},
         "SPG Visit": {"read": 1, "select": 1, "create": 1, "write": 1},
         "SPG Daily Activity": {"read": 1, "select": 1, "create": 1, "write": 1},
         "SPG Daily Activity Photo": {"read": 1, "select": 1, "create": 1, "write": 1},
@@ -694,7 +695,6 @@ MOBILE_ROLE_DOCTYPE_PERMISSIONS = {
         "Delivery Note": {"read": 1, "select": 1},
         "Delivery Note Item": {"read": 1, "select": 1},
         "Delivery Activity Log": {"read": 1, "select": 1, "create": 1, "write": 1},
-        "Delivery Tracking Point": {"read": 1, "select": 1, "create": 1, "write": 1},
         "File": {"read": 1, "select": 1, "create": 1, "write": 1},
     },
     "Logistics Manager": {
@@ -703,7 +703,6 @@ MOBILE_ROLE_DOCTYPE_PERMISSIONS = {
         "Delivery Note": {"read": 1, "select": 1},
         "Delivery Note Item": {"read": 1, "select": 1},
         "Delivery Activity Log": {"read": 1, "select": 1, "create": 1, "write": 1, "report": 1},
-        "Delivery Tracking Point": {"read": 1, "select": 1, "create": 1, "write": 1, "report": 1},
         "File": {"read": 1, "select": 1, "create": 1, "write": 1},
     },
     "Logistics Admin": {
@@ -712,7 +711,6 @@ MOBILE_ROLE_DOCTYPE_PERMISSIONS = {
         "Delivery Note": {"read": 1, "select": 1},
         "Delivery Note Item": {"read": 1, "select": 1},
         "Delivery Activity Log": {"read": 1, "select": 1, "create": 1, "write": 1, "delete": 1, "report": 1},
-        "Delivery Tracking Point": {"read": 1, "select": 1, "create": 1, "write": 1, "delete": 1, "report": 1},
         "File": {"read": 1, "select": 1, "create": 1, "write": 1},
     },
     "Driver": {
@@ -721,7 +719,6 @@ MOBILE_ROLE_DOCTYPE_PERMISSIONS = {
         "Delivery Note": {"read": 1, "select": 1},
         "Delivery Note Item": {"read": 1, "select": 1},
         "Delivery Activity Log": {"read": 1, "select": 1, "create": 1, "write": 1},
-        "Delivery Tracking Point": {"read": 1, "select": 1, "create": 1, "write": 1},
         "File": {"read": 1, "select": 1, "create": 1, "write": 1},
     },
 }
@@ -744,16 +741,16 @@ _PRIVILEGED_OPERATION_PERMISSIONS = {
     "NOO Request": {"read": 1, "select": 1, "create": 1, "write": 1, "delete": 1, "report": 1},
     "Promo Request": {"read": 1, "select": 1, "create": 1, "write": 1, "delete": 1, "report": 1},
     "Promo Request Item": {"read": 1, "select": 1, "create": 1, "write": 1, "delete": 1},
-    "SPG Schedule": {"read": 1, "select": 1, "create": 1, "write": 1, "delete": 1, "report": 1},
-    "SPG Schedule Customer": {"read": 1, "select": 1, "create": 1, "write": 1, "delete": 1},
-    "SPG Schedule Employee": {"read": 1, "select": 1, "create": 1, "write": 1, "delete": 1},
+    "SPG Assignment": {"read": 1, "select": 1, "create": 1, "write": 1, "delete": 1, "submit": 1, "report": 1},
+    "SPG Assignment Item": {"read": 1, "select": 1, "create": 1, "write": 1, "delete": 1},
+    "Store Target By SPG": {"read": 1, "select": 1, "create": 1, "write": 1, "delete": 1, "submit": 1, "report": 1},
+    "Store Target Item By SPG": {"read": 1, "select": 1, "create": 1, "write": 1, "delete": 1},
     "SPG Visit": {"read": 1, "select": 1, "create": 1, "write": 1, "delete": 1, "report": 1},
     "SPG Daily Activity": {"read": 1, "select": 1, "create": 1, "write": 1, "delete": 1, "report": 1},
     "SPG Daily Activity Photo": {"read": 1, "select": 1, "create": 1, "write": 1, "delete": 1},
     "SPG Daily Report": {"read": 1, "select": 1, "create": 1, "write": 1, "delete": 1, "report": 1},
     "SPG Daily Report Item": {"read": 1, "select": 1, "create": 1, "write": 1, "delete": 1},
     "Delivery Activity Log": {"read": 1, "select": 1, "create": 1, "write": 1, "delete": 1, "report": 1},
-    "Delivery Tracking Point": {"read": 1, "select": 1, "create": 1, "write": 1, "delete": 1, "report": 1},
 }
 
 for _role in ("Developer", "System Manager", "Administrator", "Company Administrator", "Director"):
@@ -874,6 +871,20 @@ def setup_mobile_settings():
     settings.default_modules = frappe.as_json(["dashboard"])
     settings.use_employee_company_scope = 1
     settings.allow_all_companies_for_system_manager = 1
+    if settings.meta.has_field("features_initialized") and not settings.features_initialized:
+        for fieldname in (
+            "enable_sales",
+            "enable_spg",
+            "enable_collection",
+            "enable_purchase",
+            "enable_warehouse",
+            "enable_quality_control",
+            "enable_logistics",
+            "enable_approvals",
+        ):
+            if settings.meta.has_field(fieldname):
+                settings.set(fieldname, 1)
+        settings.features_initialized = 1
 
     existing_rows = {row.role: row for row in settings.role_modules or []}
     for role, modules in DEFAULT_ROLE_MODULES.items():
@@ -899,8 +910,8 @@ def setup_mobile_workspace():
         return
 
     workspace, is_new = _get_or_create_workspace()
-    workspace.title = "TMSX Mobile"
-    workspace.label = "TMSX Mobile"
+    workspace.title = "TMSX App"
+    workspace.label = "TMSX App"
     workspace.module = "TMSX Mobile"
     workspace.parent_page = ""
     workspace.public = 1
@@ -938,12 +949,12 @@ def setup_mobile_workspace():
 
 
 def _get_or_create_workspace():
-    name = frappe.db.exists("Workspace", "TMSX Mobile")
-    if name:
-        return frappe.get_doc("Workspace", name), False
+    for name in ("TMSX App", "TMSX Mobile"):
+        if frappe.db.exists("Workspace", name):
+            return frappe.get_doc("Workspace", name), False
     workspace = frappe.new_doc("Workspace")
-    workspace.name = "TMSX Mobile"
-    workspace.label = "TMSX Mobile"
+    workspace.name = "TMSX App"
+    workspace.label = "TMSX App"
     return workspace, True
 
 

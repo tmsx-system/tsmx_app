@@ -16,7 +16,35 @@ setiap site ERPNext yang ingin dipakai dari mobile.
   `frappe_apps/tmsx_mobile`
 - User bench punya akses menjalankan `bench`.
 
-## Install Baru Ke Site ERPNext
+## Coba di ERP local dari GitHub
+
+Repo Flutter dan app Frappe ada di satu GitHub:
+`https://github.com/tmsx-system/tsmx_app.git`
+
+`bench get-app` membaca folder yang berisi `hooks.py`. Folder itu ada di
+`frappe_apps/tmsx_mobile`, jadi clone dulu, lalu arahkan bench ke folder itu.
+
+Ganti `site.local` dengan nama site di bench lokal. Di desk yang sedang
+berjalan di `127.0.0.1:8001`, nama site biasanya terlihat di
+`sites/currentsite.txt` atau `bench --site all list-apps`.
+
+```bash
+cd ~/frappe-bench
+git clone https://github.com/tmsx-system/tsmx_app.git apps/tsmx_app
+bench get-app apps/tsmx_app/frappe_apps/tmsx_mobile
+bench --site site.local install-app tmsx_mobile
+bench --site site.local migrate
+bench --site site.local clear-cache
+bench restart
+```
+
+Setelah login desk, buka workspace **TMSX App**. Pengaturan on/off ada di
+**TMSX Mobile Settings**, bagian **Fitur TMSX App**.
+
+Production memakai perintah yang sama, dengan path bench dan nama site production.
+Jangan install ke production sebelum site lokal sudah migrate tanpa error.
+
+## Install dari folder lokal
 
 Jalankan dari server ERPNext/Frappe:
 
@@ -89,23 +117,21 @@ Lalu cek di Desk ERPNext:
 - DocType `Promo Request` dan `Promo Request Item` ada.
 - DocType `Sales Visit` punya field `Employee Checkin IN` dan
   `Employee Checkin OUT`.
-- DocType SPG ada: `SPG Schedule`, `SPG Visit`,
+- DocType SPG ada: `SPG Assignment`, `Store Target By SPG`, `SPG Visit`,
   `SPG Daily Activity`, dan `SPG Daily Report`.
 - Field custom `Sales Order.noted` ada.
 
 ## Setup Wajib Di ERPNext Setelah Install
 
 1. Buka `TMSX Mobile Settings`.
-2. Atur app name, default modules, company scope, dan warehouse scope.
+2. Di bagian **Fitur TMSX App**, nyalakan atau matikan Sales, SPG, Collection, Purchase, Warehouse, Quality Control, Logistics, dan To-do.
 3. Atur `TMSX Mobile Role Module` untuk menentukan menu mobile per role.
 4. Buka Role Permission Manager, pastikan role yang dipakai user punya akses
    ke DocType yang diperlukan.
 5. Untuk user Sales/SPG/Driver, isi relasi `Employee.user_id` dengan email
    login user.
-6. Untuk SPG, buat `SPG Schedule` aktif:
-   - `start_date` dan `end_date` sesuai periode aktif.
-   - `table_bffa` berisi customer yang boleh dikunjungi.
-   - `table_cylv` berisi employee SPG yang ditugaskan.
+6. Untuk SPG, submit `SPG Assignment` dengan Sales Person, customer, dan employee.
+   Submit `Store Target By SPG` agar Item Group di Daily Report terkunci.
 7. Untuk item yang boleh dijual, centang `Allow Sales` / `is_sales_item` di
    master Item.
 8. Jika fitur lokasi dipakai, isi latitude/longitude/radius pada Customer atau
@@ -126,7 +152,7 @@ Sales / Sales User:
 
 SPG:
 
-- `SPG Schedule`, `SPG Schedule Customer`, `SPG Schedule Employee`
+- `SPG Assignment`, `Store Target By SPG`
 - `SPG Visit`
 - `SPG Daily Activity`, `SPG Daily Activity Photo`
 - `SPG Daily Report`, `SPG Daily Report Item`
@@ -200,15 +226,15 @@ DocType yang dibawa atau disiapkan app:
 - `NOO Request`
 - `Promo Request`
 - `Promo Request Item`
-- `SPG Schedule`
-- `SPG Schedule Customer`
-- `SPG Schedule Employee`
+- `SPG Assignment`
+- `SPG Assignment Item`
+- `Store Target By SPG`
+- `Store Target Item By SPG`
 - `SPG Visit`
 - `SPG Daily Activity`
 - `SPG Daily Activity Photo`
 - `SPG Daily Report`
 - `SPG Daily Report Item`
-- `Delivery Tracking Point`
 - `Delivery Activity Log`
 
 Custom field yang dibuat setup:
@@ -250,9 +276,7 @@ bench --site nama-site clear-cache
 Jika user SPG tidak melihat customer schedule:
 
 - Pastikan `Employee.user_id` sama dengan email login user.
-- Pastikan `SPG Schedule` aktif pada tanggal hari ini.
-- Pastikan employee user ada di `table_cylv`.
-- Pastikan customer yang boleh dikunjungi ada di `table_bffa`.
+- Pastikan `SPG Assignment` sudah di-submit dan employee itu ada di baris assignment.
 
 Jika item tidak muncul di search Sales Order/SPG:
 

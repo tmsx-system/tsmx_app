@@ -6,6 +6,7 @@
   "editable_grid": 1,
   "engine": "InnoDB",
   "field_order": [
+    "item_group",
     "item",
     "uom",
     "opening_stock",
@@ -13,8 +14,9 @@
     "sell_out"
   ],
   "fields": [
-    {"fieldname": "item", "fieldtype": "Link", "in_list_view": 1, "label": "Item", "options": "Item", "reqd": 1},
-    {"fieldname": "uom", "fieldtype": "Link", "in_list_view": 1, "label": "UOM", "options": "UOM", "reqd": 1},
+    {"fieldname": "item_group", "fieldtype": "Link", "in_list_view": 1, "label": "Item Group", "options": "Item Group", "reqd": 1},
+    {"fieldname": "item", "fieldtype": "Data", "label": "Item"},
+    {"fieldname": "uom", "fieldtype": "Link", "in_list_view": 1, "label": "UOM", "options": "UOM"},
     {"fieldname": "opening_stock", "fieldtype": "Float", "in_list_view": 1, "label": "Opening Stock"},
     {"fieldname": "closing_stock", "fieldtype": "Float", "in_list_view": 1, "label": "Closing Stock"},
     {"fieldname": "sell_out", "fieldtype": "Float", "in_list_view": 1, "label": "Sell Out"}
