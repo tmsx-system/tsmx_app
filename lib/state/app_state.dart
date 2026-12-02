@@ -364,12 +364,7 @@ class AppState with ChangeNotifier {
     if (!_isAuthenticated) return;
     if (isSalesUserRole) {
       await resolveCurrentSalesIdentity();
-      await Future.wait([
-        fetchWarehousesFromFrappe(),
-        fetchInventoryFromFrappe(
-          filters: _inventoryScopeFiltersForCurrentRole(),
-        ),
-      ]);
+      unawaited(fetchWarehousesFromFrappe());
       return;
     }
     await prefetchInitialData();
@@ -2487,10 +2482,40 @@ class AppState with ChangeNotifier {
         .map((row) => row['name']?.toString().trim() ?? '')
         .where((id) => id.isNotEmpty)
         .toList();
-    final documents = await _fetchDocumentsInBatches('Sales Invoice', ids);
+    List<Map<String, dynamic>> extra = const [];
+    try {
+      extra = await _fetchAllResourcePages(
+        doctype: 'Sales Invoice',
+        fields: const [
+          'name',
+          'tukar_faktur',
+          'custom_tukar_faktur',
+          'no_tukar_faktur',
+          'nomor_tukar_faktur',
+          'tukar_faktur_no',
+          'tanggal_tukar_faktur',
+          'custom_tanggal_tukar_faktur',
+          'jatuh_tempo_tukar_faktur',
+          'custom_jatuh_tempo_tukar_faktur',
+        ],
+        filters: [
+          ['name', 'in', ids],
+        ],
+        maxRows: ids.length,
+      );
+    } catch (_) {
+      extra = const [];
+    }
+    final extraByName = <String, Map<String, dynamic>>{
+      for (final row in extra)
+        if ((row['name']?.toString().trim() ?? '').isNotEmpty)
+          row['name'].toString().trim(): row,
+    };
     final enriched = rows.map((row) {
       final id = row['name']?.toString().trim() ?? '';
-      return {...row, if (documents[id] != null) ...documents[id]!};
+      final extraRow = extraByName[id];
+      if (extraRow == null) return row;
+      return {...row, ...extraRow};
     }).toList();
 
     final tukarFakturIds = enriched
@@ -9722,7 +9747,7 @@ class AppState with ChangeNotifier {
         ['posting_date', '<=', toDate],
         ...?_warehouseScopeFilters(),
       ],
-      maxRows: null,
+      maxRows: 200,
     );
 
     final movements = data.map((e) => StockLedgerMovement.fromJson(e)).toList();
@@ -12091,7 +12116,10 @@ class AppState with ChangeNotifier {
     try {
       rows = await _fetchAllResourcePages(
         doctype: 'Supplier',
-        fields: const ['name', 'is_internal_supplier'],
+        fields: const ['name'],
+        filters: [
+          ['is_internal_supplier', '=', internal ? 1 : 0],
+        ],
         maxRows: null,
       );
     } catch (_) {
@@ -12099,10 +12127,6 @@ class AppState with ChangeNotifier {
     }
 
     final ids = rows
-        .where(
-          (row) =>
-              NumParse.asInt(row['is_internal_supplier']) == (internal ? 1 : 0),
-        )
         .map((row) => row['name']?.toString() ?? '')
         .where((name) => name.trim().isNotEmpty)
         .toList();

@@ -5,7 +5,6 @@ import '../../models/warehouse_info.dart';
 import '../../services/frappe_service.dart';
 import '../../utils/date_range_presets.dart';
 import '../../utils/frappe_page_walker.dart';
-import '../../utils/num_parse.dart';
 import '../app_state_proxy_notifier.dart';
 import 'purchasing_filter_state.dart';
 
@@ -357,7 +356,10 @@ class PurchaseInvoiceState extends AppStateProxyNotifier {
     try {
       rows = await _fetchAllResourcePages(
         doctype: 'Supplier',
-        fields: const ['name', 'is_internal_supplier'],
+        fields: const ['name'],
+        filters: [
+          ['is_internal_supplier', '=', internal ? 1 : 0],
+        ],
         maxRows: null,
       );
     } catch (_) {
@@ -365,10 +367,6 @@ class PurchaseInvoiceState extends AppStateProxyNotifier {
     }
 
     final ids = rows
-        .where(
-          (row) =>
-              NumParse.asInt(row['is_internal_supplier']) == (internal ? 1 : 0),
-        )
         .map((row) => row['name']?.toString() ?? '')
         .where((name) => name.trim().isNotEmpty)
         .toList();

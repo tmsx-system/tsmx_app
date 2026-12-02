@@ -754,7 +754,7 @@ class TukarGulingState extends AppStateProxyNotifier {
         },
       );
       final parsed = _remaindersFromApi(raw);
-      if (parsed.isNotEmpty) return parsed;
+      if (parsed.isNotEmpty || raw is List) return parsed;
     } catch (_) {}
     return _remaindersFromDocuments(
       customer: customer,
@@ -796,6 +796,76 @@ class TukarGulingState extends AppStateProxyNotifier {
     ].where((row) => row.qtyKg > 0).toList();
   }
 
+  Future<List<TukarGulingRemainder>?> _remaindersFromChildTables(
+    List<Map<String, dynamic>> headers,
+  ) async {
+    final ids = headers
+        .map((row) => row['name']?.toString().trim() ?? '')
+        .where((id) => id.isNotEmpty)
+        .toList();
+    if (ids.isEmpty) return const [];
+    final postingDate = <String, String>{
+      for (final row in headers)
+        row['name'].toString().trim(): row['posting_date']?.toString() ?? '',
+    };
+    try {
+      final details = await frappeService.fetchResource(
+        'TG Sisa Detail',
+        fields: const ['parent', 'item_code', 'item_name', 'sisa_kg'],
+        filters: [
+          ['parent', 'in', ids],
+          ['parenttype', '=', doctype],
+        ],
+        limit: 500,
+      );
+      final sources = await frappeService.fetchResource(
+        'TG Sisa Source',
+        fields: const [
+          'parent',
+          'tg_final_sumber',
+          'source_final',
+          'item_code',
+          'qty_kg',
+        ],
+        filters: [
+          ['parent', 'in', ids],
+          ['parenttype', '=', doctype],
+        ],
+        limit: 500,
+      );
+      final used = <String, double>{};
+      for (final source in sources) {
+        final ref = _sourceFinalRef(source);
+        final code = source['item_code']?.toString().trim() ?? '';
+        if (ref.isEmpty || code.isEmpty) continue;
+        final qty = double.tryParse(source['qty_kg']?.toString() ?? '') ?? 0;
+        final key = '$ref|$code';
+        used[key] = (used[key] ?? 0) + qty;
+      }
+      final available = <TukarGulingRemainder>[];
+      for (final balance in details) {
+        final name = balance['parent']?.toString().trim() ?? '';
+        final code = balance['item_code']?.toString().trim() ?? '';
+        final qty = double.tryParse(balance['sisa_kg']?.toString() ?? '') ?? 0;
+        if (name.isEmpty || code.isEmpty || qty <= 0) continue;
+        final left = qty - (used['$name|$code'] ?? 0);
+        if (left <= 0.001) continue;
+        available.add(
+          TukarGulingRemainder(
+            sourceFinal: name,
+            itemCode: code,
+            itemName: balance['item_name']?.toString() ?? '',
+            qtyKg: left,
+            postingDate: postingDate[name] ?? '',
+          ),
+        );
+      }
+      return available;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<List<TukarGulingRemainder>> _remaindersFromDocuments({
     required String customer,
     String? company,
@@ -810,21 +880,57 @@ class TukarGulingState extends AppStateProxyNotifier {
     try {
       rows = await frappeService.fetchResource(
         doctype,
-        fields: const ['name', 'posting_date', 'workflow_state'],
-        filters: filters,
+        fields: const [
+          'name',
+          'posting_date',
+          'workflow_state',
+          'custom_jenis_input',
+        ],
+        filters: [
+          ...filters,
+          ['custom_jenis_input', '=', 'Final'],
+        ],
         orderBy: 'posting_date desc',
         limit: 40,
       );
     } catch (_) {
-      return const [];
+      try {
+        rows = await frappeService.fetchResource(
+          doctype,
+          fields: const ['name', 'posting_date', 'workflow_state'],
+          filters: filters,
+          orderBy: 'posting_date desc',
+          limit: 40,
+        );
+      } catch (_) {
+        return const [];
+      }
     }
-    final docs = <Map<String, dynamic>>[];
+    final headers = <Map<String, dynamic>>[];
     for (final row in rows) {
       final name = row['name']?.toString().trim() ?? '';
       if (name.isEmpty || name == excludeName?.trim()) continue;
-      try {
-        docs.add(await frappeService.fetchDocument(doctype, name));
-      } catch (_) {}
+      headers.add(row);
+    }
+    if (headers.isEmpty) return const [];
+    final fromChildren = await _remaindersFromChildTables(headers);
+    if (fromChildren != null) return fromChildren;
+
+    final docs = <Map<String, dynamic>>[];
+    for (var start = 0; start < headers.length; start += 6) {
+      final end = start + 6 > headers.length ? headers.length : start + 6;
+      final batch = headers.sublist(start, end);
+      final loaded = await Future.wait(
+        batch.map((row) async {
+          final name = row['name']?.toString().trim() ?? '';
+          try {
+            return await frappeService.fetchDocument(doctype, name);
+          } catch (_) {
+            return null;
+          }
+        }),
+      );
+      docs.addAll(loaded.whereType<Map<String, dynamic>>());
     }
     final used = <String, double>{};
     for (final doc in docs) {

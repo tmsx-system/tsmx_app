@@ -71,6 +71,10 @@ class ApprovalService {
   DateTime? _activeWorkflowDoctypesAt;
   Map<String, int> _workflowStateDocStatus = const {};
   DateTime? _workflowStateDocStatusAt;
+  Map<String, Set<String>> _workflowConditionFields = const {};
+  Set<String> _workflowConditionUnknownDoctypes = const {};
+  DateTime? _workflowConditionFieldsAt;
+  Future<void>? _workflowConditionFieldsInFlight;
 
   ApprovalService({required this.frappe});
 
@@ -830,7 +834,8 @@ class ApprovalService {
               doc,
               workflowStateDocStatus: workflowStateDocStatus,
             );
-            if (actions.isEmpty) {
+            if (actions.isEmpty &&
+                !await _inboxRowCoversWorkflowConditions(doctype, row)) {
               final full = await frappe.fetchDocument(doctype, name);
               full['doctype'] = doctype;
               actions = await _fetchWorkflowActionsForDocument(
@@ -851,6 +856,104 @@ class ApprovalService {
       }
     }
     return actionsByName;
+  }
+
+  Set<String> _workflowConditionFieldNames(String condition) {
+    final fields = <String>{};
+    final pattern = RegExp(
+      r'''doc\.([A-Za-z_][A-Za-z0-9_]*)|doc\.get\(\s*['"]([A-Za-z_][A-Za-z0-9_]*)['"]\)|doc\[\s*['"]([A-Za-z_][A-Za-z0-9_]*)['"]\s*\]''',
+    );
+    for (final match in pattern.allMatches(condition)) {
+      final field = match.group(1) ?? match.group(2) ?? match.group(3) ?? '';
+      if (field.isNotEmpty) fields.add(field);
+    }
+    return fields;
+  }
+
+  Future<bool> _inboxRowCoversWorkflowConditions(
+    String doctype,
+    Map<String, dynamic> row,
+  ) async {
+    await _loadWorkflowConditionFields();
+    if (_workflowConditionUnknownDoctypes.contains(doctype)) return false;
+    final needed = _workflowConditionFields[doctype];
+    if (needed == null) return false;
+    return needed.every(row.containsKey);
+  }
+
+  Future<void> _loadWorkflowConditionFields() async {
+    final cachedAt = _workflowConditionFieldsAt;
+    if (cachedAt != null &&
+        DateTime.now().difference(cachedAt) < const Duration(minutes: 10)) {
+      return;
+    }
+    final inFlight = _workflowConditionFieldsInFlight;
+    if (inFlight != null) return inFlight;
+
+    final request = () async {
+      try {
+        final loaded = await (
+          frappe.fetchResource(
+            'Workflow',
+            fields: const ['name', 'document_type'],
+            filters: const [
+              ['is_active', '=', 1],
+            ],
+            limit: 200,
+          ),
+          frappe.fetchResource(
+            'Workflow Transition',
+            fields: const ['parent', 'condition'],
+            filters: const [
+              ['parenttype', '=', 'Workflow'],
+            ],
+            limit: 1000,
+          ),
+        ).wait;
+        final doctypeByWorkflow = <String, String>{
+          for (final row in loaded.$1)
+            if ((row['name']?.toString().trim() ?? '').isNotEmpty &&
+                (row['document_type']?.toString().trim() ?? '').isNotEmpty)
+              row['name'].toString().trim(): row['document_type']
+                  .toString()
+                  .trim(),
+        };
+        final fields = <String, Set<String>>{};
+        final unknown = <String>{};
+        for (final row in loaded.$2) {
+          final doctype =
+              doctypeByWorkflow[row['parent']?.toString().trim() ?? ''] ?? '';
+          if (doctype.isEmpty || unknown.contains(doctype)) continue;
+          final condition = row['condition']?.toString() ?? '';
+          if (condition.trim().isEmpty) {
+            fields.putIfAbsent(doctype, () => <String>{});
+            continue;
+          }
+          final found = _workflowConditionFieldNames(condition);
+          if (found.isEmpty) {
+            unknown.add(doctype);
+            fields.remove(doctype);
+            continue;
+          }
+          fields.putIfAbsent(doctype, () => <String>{}).addAll(found);
+        }
+        _workflowConditionFields = fields;
+        _workflowConditionUnknownDoctypes = unknown;
+        _workflowConditionFieldsAt = DateTime.now();
+      } catch (_) {
+        _workflowConditionFields = const {};
+        _workflowConditionUnknownDoctypes = const {};
+        _workflowConditionFieldsAt = DateTime.now();
+      }
+    }();
+    _workflowConditionFieldsInFlight = request;
+    try {
+      await request;
+    } finally {
+      if (identical(_workflowConditionFieldsInFlight, request)) {
+        _workflowConditionFieldsInFlight = null;
+      }
+    }
   }
 
   Future<List<String>> _fetchWorkflowActionsForDocument(

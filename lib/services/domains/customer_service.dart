@@ -178,24 +178,6 @@ class CustomerService {
     final customerDoc = await _frappe.fetchDocument('Customer', customer);
     final priceList = customerDoc['default_price_list']?.toString() ?? '';
     final customerGroup = customerDoc['customer_group']?.toString() ?? '';
-    var companyCurrency = '';
-    var priceListCurrency = '';
-    if (company?.isNotEmpty == true) {
-      try {
-        final companyDoc = await _frappe.fetchDocument('Company', company!);
-        companyCurrency =
-            companyDoc['default_currency']?.toString() ??
-            companyDoc['currency']?.toString() ??
-            '';
-      } catch (_) {}
-    }
-    if (priceList.isNotEmpty) {
-      try {
-        final doc = await _frappe.fetchDocument('Price List', priceList);
-        priceListCurrency = doc['currency']?.toString() ?? '';
-      } catch (_) {}
-    }
-
     var creditLimit = 0.0;
     final creditLimits = customerDoc['credit_limits'];
     if (creditLimits is List) {
@@ -207,20 +189,22 @@ class CustomerService {
         }
       }
     }
-    final invoices = await _frappe.fetchResource(
-      'Sales Invoice',
-      fields: const ['name', 'outstanding_amount'],
-      filters: [
-        ['customer', '=', customer],
-        if (company?.isNotEmpty == true) ['company', '=', company],
-        ['docstatus', '=', 1],
-        ['outstanding_amount', '>', 0],
-      ],
-    );
-    final depositBalance = await _fetchCustomerDepositBalance(
-      customer,
-      company: company,
-    );
+    final (companyCurrency, priceListCurrency, invoices, depositBalance) =
+        await (
+          _customerCompanyCurrency(company),
+          _customerPriceListCurrency(priceList),
+          _frappe.fetchResource(
+            'Sales Invoice',
+            fields: const ['name', 'outstanding_amount'],
+            filters: [
+              ['customer', '=', customer],
+              if (company?.isNotEmpty == true) ['company', '=', company],
+              ['docstatus', '=', 1],
+              ['outstanding_amount', '>', 0],
+            ],
+          ),
+          _fetchCustomerDepositBalance(customer, company: company),
+        ).wait;
 
     return CustomerSalesInsight(
       creditLimit: creditLimit,
@@ -235,6 +219,28 @@ class CustomerService {
       priceListCurrency: priceListCurrency,
       customerGroup: customerGroup,
     );
+  }
+
+  Future<String> _customerCompanyCurrency(String? company) async {
+    if (company == null || company.isEmpty) return '';
+    try {
+      final companyDoc = await _frappe.fetchDocument('Company', company);
+      return companyDoc['default_currency']?.toString() ??
+          companyDoc['currency']?.toString() ??
+          '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  Future<String> _customerPriceListCurrency(String priceList) async {
+    if (priceList.isEmpty) return '';
+    try {
+      final doc = await _frappe.fetchDocument('Price List', priceList);
+      return doc['currency']?.toString() ?? '';
+    } catch (_) {
+      return '';
+    }
   }
 
   Future<double> _fetchCustomerDepositBalance(

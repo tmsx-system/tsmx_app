@@ -1171,7 +1171,7 @@ class WarehouseStockState extends AppStateProxyNotifier {
         ['posting_date', '<=', DateRangePresets.toFrappeDate(to)],
         ...?_warehouseScopeFilters(),
       ],
-      maxRows: null,
+      maxRows: 200,
     );
     return StockLedgerResult.fromMovements(
       rows.map(StockLedgerMovement.fromJson).toList(),
