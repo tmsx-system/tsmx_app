@@ -84,6 +84,7 @@ class _ArAgingTabState extends State<ArAgingTab>
   bool loading = true;
   String? agingError;
   String? paymentError;
+  String? _openSection = 'invoices';
 
   @override
   void initState() {
@@ -251,6 +252,10 @@ class _ArAgingTabState extends State<ArAgingTab>
     );
   }
 
+  void _toggleSection(String id) {
+    setState(() => _openSection = _openSection == id ? null : id);
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
@@ -264,6 +269,9 @@ class _ArAgingTabState extends State<ArAgingTab>
     final previewInvoices = invoices.take(10).toList(growable: false);
     final previewPayments = payments.take(10).toList(growable: false);
     final pagePadding = SalesUi.screenPaddingOf(context);
+    final scheduleOpen = _openSection == 'schedule';
+    final invoicesOpen = _openSection == 'invoices';
+    final paymentsOpen = _openSection == 'payments';
     return RefreshIndicator(
       onRefresh: _load,
       child: CustomScrollView(
@@ -312,81 +320,93 @@ class _ArAgingTabState extends State<ArAgingTab>
                   const SizedBox(height: 12),
                   ErpErrorBox(message: agingError!),
                 ],
-                const SizedBox(height: 24),
-                const CollectionSectionHeader(
+                const SizedBox(height: 8),
+                _ArFoldHeader(
                   title: 'Jadwal Penagihan',
                   subtitle: 'Due date SI ditambah durasi term tukar faktur',
                   icon: Icons.timelapse_rounded,
+                  count: buckets.length,
+                  expanded: scheduleOpen,
+                  onTap: () => _toggleSection('schedule'),
                 ),
-                ...buckets.entries.indexed.map((indexed) {
-                  final index = indexed.$1;
-                  final entry = indexed.$2;
-                  final colors = [
-                    AppColors.danger,
-                    AppColors.warning,
-                    const Color(0xFFEA580C),
-                    const Color(0xFFEA580C),
-                    AppColors.primary,
-                    AppColors.primaryLight,
-                    AppColors.success,
-                  ];
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: _CollectionSurfaceCard(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 12,
-                      ),
-                      child: Row(
-                        children: [
-                          CircleAvatar(
-                            radius: 18,
-                            backgroundColor: colors[index].withValues(
-                              alpha: 0.1,
+                if (scheduleOpen)
+                  ...buckets.entries.indexed.map((indexed) {
+                    final index = indexed.$1;
+                    final entry = indexed.$2;
+                    final colors = [
+                      AppColors.danger,
+                      AppColors.warning,
+                      const Color(0xFFEA580C),
+                      const Color(0xFFEA580C),
+                      AppColors.primary,
+                      AppColors.primaryLight,
+                      AppColors.success,
+                    ];
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: _CollectionSurfaceCard(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
+                        child: Row(
+                          children: [
+                            CircleAvatar(
+                              radius: 18,
+                              backgroundColor: colors[index].withValues(
+                                alpha: 0.1,
+                              ),
+                              foregroundColor: colors[index],
+                              child: Text('${index + 1}'),
                             ),
-                            foregroundColor: colors[index],
-                            child: Text('${index + 1}'),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Text(
-                              entry.key,
-                              style: const TextStyle(
-                                color: AppColors.navy,
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Text(
+                                entry.key,
+                                style: const TextStyle(
+                                  color: AppColors.navy,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              'Rp ${formatErpCurrency(entry.value)}',
+                              textAlign: TextAlign.right,
+                              style: TextStyle(
+                                color: colors[index],
+                                fontSize: 12,
                                 fontWeight: FontWeight.w900,
                               ),
                             ),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            'Rp ${formatErpCurrency(entry.value)}',
-                            textAlign: TextAlign.right,
-                            style: TextStyle(
-                              color: colors[index],
-                              fontSize: 12,
-                              fontWeight: FontWeight.w900,
-                            ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
-                  );
-                }),
-                const SizedBox(height: 18),
-                const CollectionSectionHeader(
+                    );
+                  }),
+                const SizedBox(height: 4),
+                _ArFoldHeader(
                   title: 'Invoice Belum Dibayar',
-                  subtitle:
-                      'Menampilkan tgl SI, tgl TT, dan jatuh tempo dari TT',
+                  subtitle: 'Menampilkan tgl SI, tgl TT, dan jatuh tempo dari TT',
                   icon: Icons.receipt_long_rounded,
+                  count: invoices.length,
+                  expanded: invoicesOpen,
+                  onTap: () => _toggleSection('invoices'),
                 ),
-                if (!loading && agingError == null && invoices.isEmpty)
+                if (invoicesOpen &&
+                    !loading &&
+                    agingError == null &&
+                    invoices.isEmpty)
                   const ErpEmptyState(
                     title: 'Tidak ada invoice pada filter ini',
                   ),
               ],
             ),
           ),
-          if (loading || agingError != null || invoices.isEmpty)
+          if (!invoicesOpen ||
+              loading ||
+              agingError != null ||
+              invoices.isEmpty)
             const SliverToBoxAdapter(child: SizedBox.shrink())
           else
             SliverPadding(
@@ -406,7 +426,10 @@ class _ArAgingTabState extends State<ArAgingTab>
                 },
               ),
             ),
-          if (!loading && agingError == null && invoices.length > 10)
+          if (invoicesOpen &&
+              !loading &&
+              agingError == null &&
+              invoices.length > 10)
             SliverPadding(
               padding: EdgeInsets.fromLTRB(
                 pagePadding.left,
@@ -426,28 +449,30 @@ class _ArAgingTabState extends State<ArAgingTab>
           SliverPadding(
             padding: EdgeInsets.fromLTRB(
               pagePadding.left,
-              10,
+              4,
               pagePadding.right,
               0,
             ),
             sliver: SliverList(
               delegate: SliverChildListDelegate.fixed([
-                const SizedBox(height: 8),
-                CollectionSectionHeader(
+                _ArFoldHeader(
                   title: 'Histori Pembayaran',
                   subtitle: 'Pembayaran customer pada periode terpilih',
                   icon: Icons.history_rounded,
+                  count: payments.length,
+                  expanded: paymentsOpen,
+                  onTap: () => _toggleSection('payments'),
                 ),
-                if (paymentError != null)
+                if (paymentsOpen && paymentError != null)
                   ErpErrorBox(message: paymentError!)
-                else if (!loading && payments.isEmpty)
+                else if (paymentsOpen && !loading && payments.isEmpty)
                   const ErpEmptyState(
                     title: 'Belum ada pembayaran pada periode ini',
                   ),
               ]),
             ),
           ),
-          if (paymentError != null || payments.isEmpty)
+          if (!paymentsOpen || paymentError != null || payments.isEmpty)
             const SliverToBoxAdapter(child: SizedBox.shrink())
           else
             SliverPadding(
@@ -464,7 +489,10 @@ class _ArAgingTabState extends State<ArAgingTab>
                 },
               ),
             ),
-          if (!loading && paymentError == null && payments.length > 10)
+          if (paymentsOpen &&
+              !loading &&
+              paymentError == null &&
+              payments.length > 10)
             SliverPadding(
               padding: EdgeInsets.fromLTRB(
                 pagePadding.left,
@@ -500,6 +528,67 @@ class _ArAgingTabState extends State<ArAgingTab>
           else
             const SliverToBoxAdapter(child: SizedBox(height: 90)),
         ],
+      ),
+    );
+  }
+}
+
+class _ArFoldHeader extends StatelessWidget {
+  const _ArFoldHeader({
+    required this.title,
+    required this.subtitle,
+    required this.icon,
+    required this.count,
+    required this.expanded,
+    required this.onTap,
+  });
+
+  final String title;
+  final String subtitle;
+  final IconData icon;
+  final int count;
+  final bool expanded;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
+          children: [
+            Expanded(
+              child: CollectionSectionHeader(
+                title: title,
+                subtitle: subtitle,
+                icon: icon,
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: AppColors.primary.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                '$count',
+                style: const TextStyle(
+                  color: AppColors.primary,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+            ),
+            Icon(
+              expanded
+                  ? Icons.keyboard_arrow_up_rounded
+                  : Icons.keyboard_arrow_down_rounded,
+              color: AppColors.slate,
+            ),
+          ],
+        ),
       ),
     );
   }

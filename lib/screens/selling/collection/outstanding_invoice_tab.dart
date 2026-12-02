@@ -33,6 +33,7 @@ class _OutstandingInvoiceTabState extends State<OutstandingInvoiceTab>
   List<SalesInvoice> invoices = const [];
   bool loading = true;
   String? error;
+  String? _openSection = 'priority';
 
   @override
   void initState() {
@@ -102,13 +103,16 @@ class _OutstandingInvoiceTabState extends State<OutstandingInvoiceTab>
     final overdue = rows.where((row) => row.overdueTotal > 0).toList()
       ..sort((a, b) => b.overdueTotal.compareTo(a.overdueTotal));
     final total = rows.fold<double>(0, (sum, row) => sum + row.total);
+    final side = SalesUi.screenPaddingOf(context).copyWith(bottom: 0);
+    final priorityOpen = _openSection == 'priority';
+    final allOpen = _openSection == 'all';
     return RefreshIndicator(
       onRefresh: _load,
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
           SliverPadding(
-            padding: SalesUi.screenPaddingOf(context),
+            padding: side,
             sliver: SliverList.list(
               children: [
                 const CollectionSectionHeader(
@@ -141,25 +145,30 @@ class _OutstandingInvoiceTabState extends State<OutstandingInvoiceTab>
                     label: const Text('Coba lagi'),
                   ),
                 ],
-                const SizedBox(height: 24),
-                const CollectionSectionHeader(
+                const SizedBox(height: 8),
+                _CollectionFoldHeader(
                   title: 'Prioritas Penagihan',
                   subtitle: 'Urut dari nilai overdue terbesar',
                   icon: Icons.priority_high_rounded,
+                  count: overdue.length,
+                  expanded: priorityOpen,
+                  onTap: () => setState(
+                    () => _openSection = priorityOpen ? null : 'priority',
+                  ),
                 ),
               ],
             ),
           ),
-          if (!loading && error == null && overdue.isEmpty)
+          if (priorityOpen && !loading && error == null && overdue.isEmpty)
             SliverPadding(
-              padding: SalesUi.screenPaddingOf(context).copyWith(top: 0),
+              padding: side.copyWith(top: 0),
               sliver: const SliverToBoxAdapter(
                 child: ErpEmptyState(title: 'Tidak ada customer overdue'),
               ),
             )
-          else
+          else if (priorityOpen)
             SliverPadding(
-              padding: SalesUi.screenPaddingOf(context).copyWith(top: 0),
+              padding: side.copyWith(top: 0),
               sliver: SliverList.builder(
                 itemCount: overdue.length,
                 itemBuilder: (context, index) => Padding(
@@ -169,29 +178,31 @@ class _OutstandingInvoiceTabState extends State<OutstandingInvoiceTab>
               ),
             ),
           SliverPadding(
-            padding: SalesUi.screenPaddingOf(
-              context,
-            ).copyWith(top: 12, bottom: 0),
+            padding: side.copyWith(top: 4),
             sliver: SliverList.list(
-              children: const [
-                CollectionSectionHeader(
+              children: [
+                _CollectionFoldHeader(
                   title: 'Semua Piutang',
                   subtitle: 'Tekan customer untuk melihat rincian invoice',
                   icon: Icons.people_alt_rounded,
+                  count: rows.length,
+                  expanded: allOpen,
+                  onTap: () =>
+                      setState(() => _openSection = allOpen ? null : 'all'),
                 ),
               ],
             ),
           ),
-          if (!loading && error == null && rows.isEmpty)
+          if (allOpen && !loading && error == null && rows.isEmpty)
             SliverPadding(
-              padding: SalesUi.screenPaddingOf(context).copyWith(top: 0),
+              padding: side.copyWith(top: 0),
               sliver: const SliverToBoxAdapter(
                 child: ErpEmptyState(title: 'Tidak ada outstanding piutang'),
               ),
             )
-          else
+          else if (allOpen)
             SliverPadding(
-              padding: SalesUi.screenPaddingOf(context).copyWith(top: 0),
+              padding: side.copyWith(top: 0),
               sliver: SliverList.builder(
                 itemCount: rows.length,
                 itemBuilder: (context, index) => Padding(
@@ -202,6 +213,67 @@ class _OutstandingInvoiceTabState extends State<OutstandingInvoiceTab>
             ),
           const SliverToBoxAdapter(child: SizedBox(height: 84)),
         ],
+      ),
+    );
+  }
+}
+
+class _CollectionFoldHeader extends StatelessWidget {
+  const _CollectionFoldHeader({
+    required this.title,
+    required this.subtitle,
+    required this.icon,
+    required this.count,
+    required this.expanded,
+    required this.onTap,
+  });
+
+  final String title;
+  final String subtitle;
+  final IconData icon;
+  final int count;
+  final bool expanded;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
+          children: [
+            Expanded(
+              child: CollectionSectionHeader(
+                title: title,
+                subtitle: subtitle,
+                icon: icon,
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: AppColors.primary.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                '$count',
+                style: const TextStyle(
+                  color: AppColors.primary,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+            ),
+            Icon(
+              expanded
+                  ? Icons.keyboard_arrow_up_rounded
+                  : Icons.keyboard_arrow_down_rounded,
+              color: AppColors.slate,
+            ),
+          ],
+        ),
       ),
     );
   }

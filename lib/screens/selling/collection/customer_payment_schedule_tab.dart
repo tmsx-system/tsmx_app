@@ -100,13 +100,14 @@ class _CustomerPaymentScheduleTabState extends State<CustomerPaymentScheduleTab>
       0,
       (sum, row) => sum + row.outstandingAmount,
     );
+    final side = SalesUi.screenPaddingOf(context).copyWith(bottom: 0);
     return RefreshIndicator(
       onRefresh: _load,
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
           SliverPadding(
-            padding: SalesUi.screenPaddingOf(context),
+            padding: side,
             sliver: SliverList.list(
               children: [
                 const CollectionSectionHeader(
@@ -165,14 +166,14 @@ class _CustomerPaymentScheduleTabState extends State<CustomerPaymentScheduleTab>
           ),
           if (!loading && error == null && sorted.isEmpty)
             SliverPadding(
-              padding: SalesUi.screenPaddingOf(context).copyWith(top: 0),
+              padding: side.copyWith(top: 0),
               sliver: const SliverToBoxAdapter(
                 child: ErpEmptyState(title: 'Belum ada janji bayar'),
               ),
             )
           else
             SliverPadding(
-              padding: SalesUi.screenPaddingOf(context).copyWith(top: 0),
+              padding: side.copyWith(top: 0),
               sliver: SliverList.builder(
                 itemCount: sorted.length,
                 itemBuilder: (context, index) {
