@@ -5,16 +5,13 @@ import '../../../models/sales_invoice.dart';
 import '../../../state/selling/sales_invoice_state.dart';
 import '../../../state/selling/selling_summary_state.dart';
 import '../../../theme/app_colors.dart';
-import '../../../utils/erp_doc_utils.dart';
-import '../../../utils/erp_format.dart';
 import '../../../widgets/erp/erp_document_card.dart';
 import '../../../widgets/erp/erp_empty_state.dart';
 import '../../../widgets/erp/erp_error_box.dart';
 import '../../../widgets/erp/erp_status_chip_bar.dart';
-import '../../../widgets/erp/erp_workflow_helper.dart';
 import '../../../widgets/erp/document_trend_card.dart';
 import '../../../widgets/responsive/responsive_layout.dart';
-import '../shared/selling_document_detail_sheet.dart';
+import 'sales_invoice_detail_page.dart';
 import '../shared/selling_filter_widgets.dart';
 
 class SalesInvoicePanel extends StatefulWidget {
@@ -233,90 +230,10 @@ class _SalesInvoicePanelState extends State<SalesInvoicePanel> {
     if (_isOpeningDetail) return;
     setState(() => _isOpeningDetail = true);
     try {
-    final detail = await context
-        .read<SalesInvoiceState>()
-        .loadSalesInvoiceDetail(doc.id);
-    if (!mounted) return;
-
-    final canSubmit = isDocDraft(detail.docStatus);
-
-    await showSellingDocumentDetailSheet(
-      context: context,
-      title: detail.id,
-      subtitle: detail.customer,
-      statusText: detail.statusText,
-      icon: Icons.receipt_long_rounded,
-      metrics: [
-        SellingDetailMetric(
-          label: 'Grand Total',
-          value: 'Rp ${formatErpCurrency(detail.value)}',
-          icon: Icons.payments_outlined,
-        ),
-        SellingDetailMetric(
-          label: 'Outstanding',
-          value: 'Rp ${formatErpCurrency(detail.outstandingAmount)}',
-          icon: Icons.account_balance_wallet_outlined,
-        ),
-        SellingDetailMetric(
-          label: 'Items',
-          value: '${detail.items.length}',
-          icon: Icons.inventory_2_outlined,
-        ),
-      ],
-      infos: [
-        SellingDetailInfo(
-          label: 'Doc Status',
-          value: docStatusLabel(detail.docStatus),
-        ),
-        SellingDetailInfo(label: 'Posting Date', value: detail.date),
-        SellingDetailInfo(
-          label: 'Due Date',
-          value: detail.dueDate.isEmpty ? '-' : detail.dueDate,
-        ),
-      ],
-      items: detail.items
-          .map(
-            (i) => SellingDetailItem(
-              title: i.itemName,
-              subtitle: i.itemCode,
-              qty:
-                  '${formatErpCurrency(i.qty)}${i.uom.isEmpty ? '' : ' ${i.uom}'}',
-              rate: 'Rp ${formatErpCurrency(i.rate)}',
-              amount: 'Rp ${formatErpCurrency(i.amount)}',
-              note: i.warehouse,
-            ),
-          )
-          .toList(),
-      footer: canSubmit
-          ? erpActionButton(
-              label: 'Submit Sales Invoice',
-              icon: Icons.check_circle_outline_rounded,
-              filled: true,
-              onPressed: () => _submit(detail.id),
-            )
-          : null,
-    );
+      await SalesInvoiceDetailPage.open(context, doc.id);
     } finally {
       if (mounted) setState(() => _isOpeningDetail = false);
     }
-  }
-
-  Future<void> _submit(String id) async {
-    if (!await confirmErpAction(
-      context,
-      title: 'Submit Sales Invoice?',
-      message: 'Submit $id?',
-    )) {
-      return;
-    }
-    if (!mounted) return;
-    final ok = await runErpWorkflowAction(
-      context,
-      action: () =>
-          context.read<SalesInvoiceState>().submitDocument('Sales Invoice', id),
-      successMessage: 'Sales Invoice submitted',
-    );
-    if (ok && mounted) Navigator.pop(context);
   }
 
   @override
@@ -423,6 +340,9 @@ class _SalesInvoicePanelState extends State<SalesInvoicePanel> {
                     date: d.date,
                     value: d.value,
                     onTap: _isOpeningDetail
+                        ? null
+                        : () => unawaited(_openDetail(d)),
+                    onView: _isOpeningDetail
                         ? null
                         : () => unawaited(_openDetail(d)),
                   ),

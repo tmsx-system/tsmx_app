@@ -14,6 +14,7 @@ class ErpDocumentCard extends StatelessWidget {
   final String? valueExtra;
   final String? trailing;
   final VoidCallback? onTap;
+  final VoidCallback? onView;
   final VoidCallback? onEdit;
   final VoidCallback? onSubmit;
   final VoidCallback? onDuplicate;
@@ -33,6 +34,7 @@ class ErpDocumentCard extends StatelessWidget {
     this.valueExtra,
     this.trailing,
     this.onTap,
+    this.onView,
     this.onEdit,
     this.onSubmit,
     this.onDuplicate,
@@ -134,7 +136,8 @@ class ErpDocumentCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
                       ErpStatusBadge(statusText: statusText),
-                      if (onEdit != null ||
+                      if (onView != null ||
+                          onEdit != null ||
                           onSubmit != null ||
                           onDuplicate != null ||
                           onPrint != null ||
@@ -165,6 +168,7 @@ class ErpDocumentCard extends StatelessWidget {
                               ),
                             ),
                             onSelected: (value) {
+                              if (value == 'view') onView?.call();
                               if (value == 'edit') onEdit?.call();
                               if (value == 'submit') onSubmit?.call();
                               if (value == 'duplicate') onDuplicate?.call();
@@ -173,6 +177,17 @@ class ErpDocumentCard extends StatelessWidget {
                               if (value == 'delete') onDelete?.call();
                             },
                             itemBuilder: (context) => [
+                              if (onView != null)
+                                const PopupMenuItem(
+                                  value: 'view',
+                                  child: Row(
+                                    children: [
+                                      Icon(Icons.visibility_outlined, size: 18),
+                                      SizedBox(width: 8),
+                                      Text('Lihat Detail'),
+                                    ],
+                                  ),
+                                ),
                               if (onEdit != null)
                                 const PopupMenuItem(
                                   value: 'edit',

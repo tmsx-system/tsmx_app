@@ -6,10 +6,8 @@ import '../../../state/selling/sales_order_state.dart';
 import '../../../state/selling/selling_summary_state.dart';
 import '../../../theme/app_colors.dart';
 import '../../../utils/erp_doc_utils.dart';
-import '../../../utils/erp_format.dart';
 import '../../../utils/erp_share_file.dart';
 import '../../../widgets/erp/document_trend_card.dart';
-import '../../../widgets/erp/erp_attachment_photos.dart';
 import '../../../widgets/erp/erp_document_card.dart';
 import '../../../widgets/erp/erp_empty_state.dart';
 import '../../../widgets/erp/erp_error_box.dart';
@@ -18,7 +16,7 @@ import '../../../widgets/erp/erp_workflow_helper.dart';
 import '../../../widgets/print/erp_bluetooth_print.dart';
 import '../../../widgets/responsive/responsive_layout.dart';
 import 'create_sales_order_screen.dart';
-import '../shared/selling_document_detail_sheet.dart';
+import 'sales_order_detail_page.dart';
 
 enum _OrderSortOption { newest, oldest, valueHigh, valueLow }
 
@@ -309,199 +307,30 @@ class _SalesOrderPanelState extends State<SalesOrderPanel> {
   Future<void> _openDetail(SalesOrder order) async {
     if (_isOpeningDetail) return;
     setState(() => _isOpeningDetail = true);
-    final sellingState = context.read<SalesOrderState>();
-    late final SalesOrder detail;
     try {
-      detail = await sellingState.loadSalesOrderDetail(order.id);
-      if (!mounted) return;
-
-      final relatedDn = await sellingState.fetchDeliveryNotesForSalesOrder(
-        order.id,
-      );
-      final relatedSi = await sellingState.fetchSalesInvoicesForSalesOrder(
-        order.id,
-      );
-      if (!mounted) return;
-
-      var workflowActions = const <String>[];
-      try {
-        workflowActions = await sellingState.fetchDocumentWorkflowActions(
-          doctype: 'Sales Order',
-          name: detail.id,
-        );
-      } catch (_) {
-        workflowActions = const <String>[];
-      }
-      if (!mounted) return;
-
-      var photos = const <Map<String, dynamic>>[];
-      try {
-        photos = await sellingState.appState.fetchDocumentAttachments(
-          doctype: 'Sales Order',
-          documentName: detail.id,
-        );
-      } catch (_) {
-        photos = const [];
-      }
-      if (!mounted) return;
-
-      final canSubmit = isDocDraft(detail.docStatus)
-          ? await sellingState.canSubmitDoctype('Sales Order')
-          : false;
-      final canEdit = isDocDraft(detail.docStatus) && _canWriteSalesOrder;
-      if (!mounted) return;
-
-      await showSellingDocumentDetailPage(
-        context: context,
-        appBarTitle: 'Detail Sales Order',
-        title: detail.id,
-        subtitle: detail.customer,
-        statusText: detail.effectiveStatusText,
-        statusBeside: detail.warehouseStatus,
-        icon: Icons.point_of_sale_rounded,
-        metrics: [
-          SellingDetailMetric(
-            label: 'Total',
-            value: 'Rp ${formatErpCurrency(detail.value)}',
-            icon: Icons.payments_outlined,
-          ),
-          SellingDetailMetric(
-            label: 'Items',
-            value: '${detail.itemsCount}',
-            icon: Icons.inventory_2_outlined,
-          ),
-          SellingDetailMetric(
-            label: 'Delivered',
-            value: '${detail.perDelivered.toStringAsFixed(1)}%',
-            icon: Icons.local_shipping_outlined,
-          ),
-          SellingDetailMetric(
-            label: 'Billed',
-            value: '${detail.perBilled.toStringAsFixed(1)}%',
-            icon: Icons.receipt_long_outlined,
-          ),
-        ],
-        infos: [
-          SellingDetailInfo(
-            label: 'Doc Status',
-            value: docStatusLabel(detail.docStatus),
-          ),
-          SellingDetailInfo(label: 'Date', value: detail.date),
-          if (detail.sellingPriceList.isNotEmpty)
-            SellingDetailInfo(
-              label: 'Price List',
-              value: detail.sellingPriceList,
-            ),
-          if (detail.currency.isNotEmpty)
-            SellingDetailInfo(label: 'Currency', value: detail.currency),
-          if (detail.poNo.isNotEmpty)
-            SellingDetailInfo(
-              label: "Customer's Purchase Order",
-              value: detail.poNo,
-            ),
-          SellingDetailInfo(
-            label: 'Noted',
-            value: detail.noted.trim().isEmpty ? '-' : detail.noted.trim(),
-          ),
-        ],
-        items: detail.items
-            .map(
-              (i) => SellingDetailItem(
-                title: i.itemName,
-                subtitle: i.itemCode,
-                qty: '${i.qty}',
-                rate: 'Rp ${formatErpCurrency(i.rate)}',
-                discount: 'Rp ${formatErpCurrency(i.discountAmount)}',
-                description: i.description,
-                amount: 'Rp ${formatErpCurrency(i.qty * i.rate)}',
-              ),
-            )
-            .toList(),
-        afterItems: photos.isEmpty
-            ? null
-            : ErpAttachmentPhotos(
-                files: photos,
-                baseUrl: sellingState.appState.frappeService.baseUrl,
-                cookie: sellingState.appState.frappeService.sessionCookieHeader,
-              ),
-        footer: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (relatedDn.isNotEmpty)
-              erpWorkflowSection(
-                title: 'Delivery Notes',
-                children: erpRelatedDocChips(
-                  docIds: relatedDn.map((d) => d.id).toList(),
-                  onTap: (_) {},
-                ),
-              ),
-            if (relatedSi.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              erpWorkflowSection(
-                title: 'Sales Invoices',
-                children: erpRelatedDocChips(
-                  docIds: relatedSi.map((d) => d.id).toList(),
-                  onTap: (_) {},
-                ),
-              ),
-            ],
-            const SizedBox(height: 12),
-            erpActionButton(
-              label: 'Duplicate Sales Order',
-              icon: Icons.copy_rounded,
-              onPressed: () => _duplicateSo(detail, closeSheet: true),
-            ),
-            if (_canPrintSalesOrder)
-              erpActionButton(
-                label: 'Print',
-                icon: Icons.print_outlined,
-                onPressed: () => printErpPdfViaBluetooth(
-                  context,
-                  downloadPdf: () => context
-                      .read<SalesOrderState>()
-                      .downloadSalesOrderPdf(detail.id),
-                  title: 'Sales Order ${detail.id}',
-                ),
-              ),
-            if (_canPrintSalesOrder)
-              erpActionButton(
-                label: 'Download PDF / Share',
-                icon: Icons.picture_as_pdf_outlined,
-                onPressed: () => _downloadAndShareSoPdf(detail.id),
-              ),
-            if (canEdit)
-              erpActionButton(
-                label: 'Edit Sales Order',
-                icon: Icons.edit_outlined,
-                onPressed: () => _editSo(detail.id, closeSheet: true),
-              ),
-            ...workflowActions.map(
-              (action) => erpActionButton(
-                label: action,
-                icon: _workflowActionIcon(action),
-                filled: _isPositiveWorkflowAction(action),
-                onPressed: () => _applySoWorkflowAction(detail.id, action),
-              ),
-            ),
-            if (workflowActions.isEmpty && canSubmit)
-              erpActionButton(
-                label: 'Submit Sales Order',
-                icon: Icons.check_circle_outline_rounded,
-                filled: true,
-                onPressed: () => _submitSo(detail.id),
-              ),
-            if (workflowActions.isEmpty && !canSubmit && !canEdit)
-              const Text(
-                'No workflow actions available for this document.',
-                style: TextStyle(fontSize: 12, color: AppColors.slate),
-              ),
-          ],
+      await SalesOrderDetailPage.open(
+        context,
+        orderId: order.id,
+        canEdit: isDocDraft(order.docStatus) && _canWriteSalesOrder,
+        canPrint: _canPrintSalesOrder,
+        onDuplicate: (detail) => _duplicateSo(detail, closeSheet: true),
+        onEdit: () => _editSo(order.id, closeSheet: true),
+        onDownload: () => _downloadAndShareSoPdf(order.id),
+        onPrint: () => printErpPdfViaBluetooth(
+          context,
+          downloadPdf: () => context
+              .read<SalesOrderState>()
+              .downloadSalesOrderPdf(order.id),
+          title: 'Sales Order ${order.id}',
         ),
+        onWorkflow: (action) => _applySoWorkflowAction(order.id, action),
+        onSubmit: () => _submitSo(order.id),
       );
     } finally {
       if (mounted) setState(() => _isOpeningDetail = false);
     }
   }
+
 
   Future<void> _applySoWorkflowAction(String id, String action) async {
     final reject = _isRejectWorkflowAction(action);
@@ -570,24 +399,6 @@ class _SalesOrderPanelState extends State<SalesOrderPanel> {
         value.contains('tolak') ||
         value.contains('return') ||
         value.contains('decline');
-  }
-
-  bool _isPositiveWorkflowAction(String action) {
-    final value = action.toLowerCase();
-    return value.contains('approve') ||
-        value.contains('submit') ||
-        value.contains('deliver') ||
-        value.contains('bill');
-  }
-
-  IconData _workflowActionIcon(String action) {
-    final value = action.toLowerCase();
-    if (_isRejectWorkflowAction(action)) return Icons.close_rounded;
-    if (value.contains('approve')) return Icons.verified_rounded;
-    if (value.contains('submit')) return Icons.send_rounded;
-    if (value.contains('deliver')) return Icons.local_shipping_outlined;
-    if (value.contains('bill')) return Icons.receipt_long_outlined;
-    return Icons.check_circle_outline_rounded;
   }
 
   Future<void> _downloadAndShareSoPdf(String id) async {
@@ -892,6 +703,9 @@ class _SalesOrderPanelState extends State<SalesOrderPanel> {
                     value: o.value,
                     valueExtra: o.warehouseStatus,
                     onTap: _isOpeningDetail
+                        ? null
+                        : () => unawaited(_openDetail(o)),
+                    onView: _isOpeningDetail
                         ? null
                         : () => unawaited(_openDetail(o)),
                     onEdit: isDocDraft(o.docStatus) && _canWriteSalesOrder

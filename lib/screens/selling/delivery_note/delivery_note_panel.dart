@@ -5,16 +5,13 @@ import '../../../models/delivery_note.dart';
 import '../../../state/selling/delivery_note_state.dart';
 import '../../../state/selling/selling_summary_state.dart';
 import '../../../theme/app_colors.dart';
-import '../../../utils/erp_doc_utils.dart';
-import '../../../utils/erp_format.dart';
 import '../../../widgets/erp/erp_document_card.dart';
 import '../../../widgets/erp/erp_empty_state.dart';
 import '../../../widgets/erp/erp_error_box.dart';
 import '../../../widgets/erp/erp_status_chip_bar.dart';
-import '../../../widgets/erp/erp_workflow_helper.dart';
 import '../../../widgets/erp/document_trend_card.dart';
 import '../../../widgets/responsive/responsive_layout.dart';
-import '../shared/selling_document_detail_sheet.dart';
+import 'delivery_note_detail_page.dart';
 import '../shared/selling_filter_widgets.dart';
 
 class DeliveryNotePanel extends StatefulWidget {
@@ -237,81 +234,10 @@ class _DeliveryNotePanelState extends State<DeliveryNotePanel> {
     if (_isOpeningDetail) return;
     setState(() => _isOpeningDetail = true);
     try {
-    final detail = await context
-        .read<DeliveryNoteState>()
-        .loadDeliveryNoteDetail(doc.id);
-    if (!mounted) return;
-
-    final canSubmit = isDocDraft(detail.docStatus);
-
-    await showSellingDocumentDetailSheet(
-      context: context,
-      title: detail.id,
-      subtitle: detail.customer,
-      statusText: detail.statusText,
-      icon: Icons.local_shipping_rounded,
-      metrics: [
-        SellingDetailMetric(
-          label: 'Total',
-          value: 'Rp ${formatErpCurrency(detail.value)}',
-          icon: Icons.payments_outlined,
-        ),
-        SellingDetailMetric(
-          label: 'Qty',
-          value: '${detail.itemsCount}',
-          icon: Icons.inventory_2_outlined,
-        ),
-      ],
-      infos: [
-        SellingDetailInfo(
-          label: 'Doc Status',
-          value: docStatusLabel(detail.docStatus),
-        ),
-        SellingDetailInfo(label: 'Posting Date', value: detail.date),
-      ],
-      items: detail.items
-          .map(
-            (i) => SellingDetailItem(
-              title: i.itemName,
-              subtitle: i.itemCode,
-              qty:
-                  '${formatErpCurrency(i.qty)}${i.uom.isEmpty ? '' : ' ${i.uom}'}',
-              rate: 'Rp ${formatErpCurrency(i.rate)}',
-              amount: 'Rp ${formatErpCurrency(i.amount)}',
-              note: i.warehouse,
-            ),
-          )
-          .toList(),
-      footer: canSubmit
-          ? erpActionButton(
-              label: 'Submit Delivery Note',
-              icon: Icons.check_circle_outline_rounded,
-              filled: true,
-              onPressed: () => _submit(detail.id),
-            )
-          : null,
-    );
+      await DeliveryNoteDetailPage.open(context, doc.id);
     } finally {
       if (mounted) setState(() => _isOpeningDetail = false);
     }
-  }
-
-  Future<void> _submit(String id) async {
-    if (!await confirmErpAction(
-      context,
-      title: 'Submit Delivery Note?',
-      message: 'Submit $id?',
-    )) {
-      return;
-    }
-    if (!mounted) return;
-    final ok = await runErpWorkflowAction(
-      context,
-      action: () =>
-          context.read<DeliveryNoteState>().submitDocument('Delivery Note', id),
-      successMessage: 'Delivery Note submitted',
-    );
-    if (ok && mounted) Navigator.pop(context);
   }
 
   @override
@@ -418,6 +344,9 @@ class _DeliveryNotePanelState extends State<DeliveryNotePanel> {
                     date: d.date,
                     value: d.value,
                     onTap: _isOpeningDetail
+                        ? null
+                        : () => unawaited(_openDetail(d)),
+                    onView: _isOpeningDetail
                         ? null
                         : () => unawaited(_openDetail(d)),
                   ),
