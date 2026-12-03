@@ -235,7 +235,6 @@ DocType yang dibawa atau disiapkan app:
 - `SPG Daily Activity Photo`
 - `SPG Daily Report`
 - `SPG Daily Report Item`
-- `Delivery Activity Log`
 
 Custom field yang dibuat setup:
 

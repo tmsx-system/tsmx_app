@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import '../../models/delivery_activity_log.dart';
 import '../../models/delivery_note.dart';
 import '../app_state_proxy_notifier.dart';
 import 'logistics_delivery_note_query_mixin.dart';
@@ -150,22 +149,6 @@ class LogisticsTrackingState extends AppStateProxyNotifier
       ],
       orderBy: 'creation desc',
       limit: 50,
-    );
-  }
-
-  Future<List<DeliveryActivityLog>> fetchDeliveryActivityLogs(String name) {
-    return appState.fetchDeliveryActivityLogs(name);
-  }
-
-  Future<void> recordDeliveryActivity({
-    required DeliveryNote deliveryNote,
-    required String activityStatus,
-    String notes = '',
-  }) {
-    return appState.recordDeliveryActivity(
-      deliveryNote: deliveryNote,
-      activityStatus: activityStatus,
-      notes: notes,
     );
   }
 

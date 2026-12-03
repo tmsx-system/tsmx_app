@@ -43,8 +43,7 @@ class _ConsignmentMainScreenState extends State<ConsignmentMainScreen> {
       state.canCreateDoctype('POS Invoice'),
       state.canReadDoctype('Stock Entry'),
       state.canCreateDoctype('Stock Entry'),
-      state.canReadDoctype('Warehouse'),
-      state.canReadDoctype('Bin'),
+      state.canReadReport('Consignment Stock by Customer'),
     ]);
 
     return _ConsignmentDoctypePermissions(
@@ -55,11 +54,7 @@ class _ConsignmentMainScreenState extends State<ConsignmentMainScreen> {
       canCreatePosInvoice: results[5],
       canReadStockEntry: results[6],
       canCreateStockEntry: results[7],
-      canReadReport: results[0] ||
-          results[1] ||
-          results[6] ||
-          results[8] ||
-          results[9],
+      canReadReport: results[8],
     );
   }
 

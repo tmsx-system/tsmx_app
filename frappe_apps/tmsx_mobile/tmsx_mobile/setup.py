@@ -200,7 +200,6 @@ WORKSPACE_LINK_GROUPS = [
         "label": "Logistics & QC Mobile",
         "icon": "truck",
         "links": [
-            ("Delivery Activity Log", "DocType", "Delivery Activity Log"),
             ("Delivery Trip", "DocType", "Delivery Trip"),
             ("Vehicle", "DocType", "Vehicle"),
             ("Driver", "DocType", "Driver"),
@@ -694,7 +693,6 @@ MOBILE_ROLE_DOCTYPE_PERMISSIONS = {
         "Customer": {"read": 1, "select": 1},
         "Delivery Note": {"read": 1, "select": 1},
         "Delivery Note Item": {"read": 1, "select": 1},
-        "Delivery Activity Log": {"read": 1, "select": 1, "create": 1, "write": 1},
         "File": {"read": 1, "select": 1, "create": 1, "write": 1},
     },
     "Logistics Manager": {
@@ -702,7 +700,6 @@ MOBILE_ROLE_DOCTYPE_PERMISSIONS = {
         "Customer": {"read": 1, "select": 1},
         "Delivery Note": {"read": 1, "select": 1},
         "Delivery Note Item": {"read": 1, "select": 1},
-        "Delivery Activity Log": {"read": 1, "select": 1, "create": 1, "write": 1, "report": 1},
         "File": {"read": 1, "select": 1, "create": 1, "write": 1},
     },
     "Logistics Admin": {
@@ -710,7 +707,6 @@ MOBILE_ROLE_DOCTYPE_PERMISSIONS = {
         "Customer": {"read": 1, "select": 1},
         "Delivery Note": {"read": 1, "select": 1},
         "Delivery Note Item": {"read": 1, "select": 1},
-        "Delivery Activity Log": {"read": 1, "select": 1, "create": 1, "write": 1, "delete": 1, "report": 1},
         "File": {"read": 1, "select": 1, "create": 1, "write": 1},
     },
     "Driver": {
@@ -718,7 +714,6 @@ MOBILE_ROLE_DOCTYPE_PERMISSIONS = {
         "Customer": {"read": 1, "select": 1},
         "Delivery Note": {"read": 1, "select": 1},
         "Delivery Note Item": {"read": 1, "select": 1},
-        "Delivery Activity Log": {"read": 1, "select": 1, "create": 1, "write": 1},
         "File": {"read": 1, "select": 1, "create": 1, "write": 1},
     },
 }
@@ -750,7 +745,6 @@ _PRIVILEGED_OPERATION_PERMISSIONS = {
     "SPG Daily Activity Photo": {"read": 1, "select": 1, "create": 1, "write": 1, "delete": 1},
     "SPG Daily Report": {"read": 1, "select": 1, "create": 1, "write": 1, "delete": 1, "report": 1},
     "SPG Daily Report Item": {"read": 1, "select": 1, "create": 1, "write": 1, "delete": 1},
-    "Delivery Activity Log": {"read": 1, "select": 1, "create": 1, "write": 1, "delete": 1, "report": 1},
 }
 
 for _role in ("Developer", "System Manager", "Administrator", "Company Administrator", "Director"):

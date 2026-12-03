@@ -24,7 +24,6 @@ fixtures = [
                     "Sales Visit",
                     "Sales Visit Competitor",
                     "Sales Visit Potential Order",
-                    "Delivery Activity Log",
                     "SPG Assignment",
                     "SPG Assignment Item",
                     "Store Target By SPG",

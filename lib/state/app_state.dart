@@ -10,7 +10,6 @@ import '../models/sales_order.dart';
 import '../models/sales_order_approval.dart';
 import '../models/purchase_order.dart';
 import '../models/delivery_note.dart';
-import '../models/delivery_activity_log.dart';
 import '../models/employee_attendance.dart';
 import '../models/erp_approval_todo.dart';
 import '../models/sales_invoice.dart';
@@ -158,9 +157,34 @@ class AppState with ChangeNotifier {
   Future<bool> canReadDoctype(String doctype) =>
       _hasDoctypePermission(doctype, 'read');
 
+  /// True only when the Report document exists on this site and is not disabled.
+  /// Full-access roles still return false when the report was never installed.
+  Future<bool> reportExists(String reportName) async {
+    final name = reportName.trim();
+    if (name.isEmpty || !_isAuthenticated) return false;
+    if (_isSampleMode) return true;
+
+    final site = _frappeService.baseUrl.trim();
+    final cacheKey = '$site::report-exists::$name';
+    final cached = _doctypeSubmitPermissionCache[cacheKey];
+    if (cached != null) return cached;
+
+    var exists = false;
+    try {
+      final report = await _frappeService.fetchDocument('Report', name);
+      final disabled = report['disabled'];
+      exists = disabled != 1 && disabled != true && disabled != '1';
+    } catch (_) {
+      exists = false;
+    }
+    _doctypeSubmitPermissionCache[cacheKey] = exists;
+    return exists;
+  }
+
   Future<bool> canReadReport(String reportName) async {
     final name = reportName.trim();
     if (name.isEmpty || !_isAuthenticated) return false;
+    if (!await reportExists(name)) return false;
     if (_isSampleMode || MobileRoleRegistry.isFullAccessRole(_userRole)) {
       return true;
     }
@@ -5786,58 +5810,6 @@ class AppState with ChangeNotifier {
       documentName: deliveryNoteId,
       filePath: filePath,
     );
-  }
-
-  Future<List<DeliveryActivityLog>> fetchDeliveryActivityLogs(
-    String deliveryNoteId,
-  ) async {
-    final rows = await _fetchResourceWithFieldFallback(
-      doctype: 'Delivery Activity Log',
-      fields: const [
-        'name',
-        'delivery_note',
-        'customer',
-        'driver',
-        'activity_status',
-        'notes',
-        'captured_at',
-        'latitude',
-        'longitude',
-        'accuracy',
-      ],
-      filters: [
-        ['delivery_note', '=', deliveryNoteId],
-      ],
-      orderBy: 'captured_at desc, creation desc',
-      limit: 100,
-    );
-    return rows.map(DeliveryActivityLog.fromJson).toList();
-  }
-
-  Future<void> recordDeliveryActivity({
-    required DeliveryNote deliveryNote,
-    required String activityStatus,
-    String notes = '',
-  }) async {
-    EmployeeCheckinLocation? point;
-    try {
-      point = await _employeeCheckinLocationService.currentPosition();
-    } catch (_) {
-      point = null;
-    }
-
-    final trimmedNotes = notes.trim();
-    await _frappeService.createDocument('Delivery Activity Log', {
-      'delivery_note': deliveryNote.id,
-      'customer': deliveryNote.customer,
-      if (_currentUser?.isNotEmpty == true) 'driver': _currentUser,
-      'activity_status': activityStatus,
-      if (trimmedNotes.isNotEmpty) 'notes': trimmedNotes,
-      'captured_at': (point?.capturedAt ?? DateTime.now()).toIso8601String(),
-      if (point != null) 'latitude': point.latitude.toStringAsFixed(7),
-      if (point != null) 'longitude': point.longitude.toStringAsFixed(7),
-      if (point != null) 'accuracy': point.accuracy,
-    });
   }
 
   Future<List<Map<String, dynamic>>> fetchDocumentAttachments({
