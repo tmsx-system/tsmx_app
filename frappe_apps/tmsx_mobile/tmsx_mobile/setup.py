@@ -89,32 +89,19 @@ DEFAULT_ROLE_MODULES = {
 }
 
 WORKSPACE_SHORTCUTS = [
-    {
-        "label": "TMSX App",
-        "type": "DocType",
-        "link_to": "TMSX Mobile Settings",
-        "color": "Green",
-    },
-    {
-        "label": "Role Module Mapping",
-        "type": "DocType",
-        "link_to": "TMSX Mobile Settings",
-        "color": "Blue",
-    },
-    {"label": "Users", "type": "DocType", "link_to": "User", "color": "Grey"},
-    {"label": "Roles", "type": "DocType", "link_to": "Role", "color": "Grey"},
-    {
-        "label": "Companies",
-        "type": "DocType",
-        "link_to": "Company",
-        "color": "Grey",
-    },
-    {
-        "label": "Warehouses",
-        "type": "DocType",
-        "link_to": "Warehouse",
-        "color": "Grey",
-    },
+    {"label": "TMSX Mobile Settings", "type": "DocType", "link_to": "TMSX Mobile Settings", "color": "Green", "icon": "settings"},
+    {"label": "Sales Visit", "type": "DocType", "link_to": "Sales Visit", "color": "Green", "icon": "map-pin"},
+    {"label": "NOO Request", "type": "DocType", "link_to": "NOO Request", "color": "Green", "icon": "file-plus"},
+    {"label": "Promo Request", "type": "DocType", "link_to": "Promo Request", "color": "Green", "icon": "tag"},
+    {"label": "SPG Assignment", "type": "DocType", "link_to": "SPG Assignment", "color": "Green", "icon": "users"},
+    {"label": "Store Target By SPG", "type": "DocType", "link_to": "Store Target By SPG", "color": "Green", "icon": "target"},
+    {"label": "SPG Visit", "type": "DocType", "link_to": "SPG Visit", "color": "Green", "icon": "footprints"},
+    {"label": "SPG Daily Activity", "type": "DocType", "link_to": "SPG Daily Activity", "color": "Green", "icon": "calendar"},
+    {"label": "SPG Daily Report", "type": "DocType", "link_to": "SPG Daily Report", "color": "Green", "icon": "clipboard"},
+    {"label": "Users", "type": "DocType", "link_to": "User", "color": "Grey", "icon": "user"},
+    {"label": "Roles", "type": "DocType", "link_to": "Role", "color": "Grey", "icon": "shield"},
+    {"label": "Companies", "type": "DocType", "link_to": "Company", "color": "Grey", "icon": "building"},
+    {"label": "Warehouses", "type": "DocType", "link_to": "Warehouse", "color": "Grey", "icon": "warehouse"},
 ]
 
 WORKSPACE_LINK_GROUPS = [
@@ -910,11 +897,11 @@ def setup_mobile_workspace():
     workspace.parent_page = ""
     workspace.public = 1
     workspace.is_hidden = 0
-    workspace.icon = "device-mobile"
+    workspace.icon = "leaf"
     if workspace.meta.has_field("logo"):
-        workspace.logo = WORKSPACE_LOGO
+        workspace.logo = ""
     if workspace.meta.has_field("image"):
-        workspace.image = WORKSPACE_LOGO
+        workspace.image = ""
     workspace.indicator_color = "green"
     workspace.sequence_id = 999
 
@@ -939,7 +926,127 @@ def setup_mobile_workspace():
         workspace.insert(ignore_permissions=True)
     else:
         workspace.save(ignore_permissions=True)
+    try:
+        _setup_desktop_icon()
+        _setup_shared_sidebar()
+    except Exception:
+        frappe.log_error(title="TMSX App icon and sidebar setup")
     frappe.db.commit()
+
+
+def _setup_desktop_icon():
+    """Use one green leaf icon on the desk, the same style as Frappe HR."""
+    if not frappe.db.exists("DocType", "Desktop Icon"):
+        return
+
+    names = set(
+        frappe.get_all(
+            "Desktop Icon",
+            or_filters=[
+                ["label", "in", ["TMSX App", "TMSX Mobile"]],
+                ["link_to", "in", ["TMSX App", "TMSX Mobile"]],
+            ],
+            pluck="name",
+        )
+    )
+    if not names:
+        icon = frappe.new_doc("Desktop Icon")
+        icon.label = "TMSX App"
+        if icon.meta.has_field("link_type"):
+            icon.link_type = "Workspace"
+        if icon.meta.has_field("link_to"):
+            icon.link_to = "TMSX App"
+        _apply_leaf_icon(icon)
+        icon.insert(ignore_permissions=True)
+        return
+
+    for name in names:
+        icon = frappe.get_doc("Desktop Icon", name)
+        icon.label = "TMSX App"
+        _apply_leaf_icon(icon)
+        icon.save(ignore_permissions=True)
+
+
+def _apply_leaf_icon(icon):
+    if icon.meta.has_field("icon"):
+        icon.icon = "leaf"
+    if icon.meta.has_field("icon_type"):
+        icon.icon_type = "Icon"
+    if icon.meta.has_field("color"):
+        icon.color = "Green"
+    for fieldname in ("logo", "logo_url", "image"):
+        if icon.meta.has_field(fieldname):
+            icon.set(fieldname, "")
+
+
+def _setup_shared_sidebar():
+    """Keep the workspace page and the settings page on the same left menu."""
+    if not frappe.db.exists("DocType", "Workspace Sidebar"):
+        return
+
+    items = [
+        shortcut
+        for shortcut in WORKSPACE_SHORTCUTS
+        if _link_target_exists(shortcut["type"], shortcut["link_to"])
+    ]
+    names = set(
+        frappe.get_all(
+            "Workspace Sidebar",
+            or_filters=[
+                ["name", "in", ["TMSX App", "TMSX Mobile"]],
+                ["title", "in", ["TMSX App", "TMSX Mobile"]],
+            ],
+            pluck="name",
+        )
+    )
+    if frappe.get_meta("Workspace Sidebar").has_field("module"):
+        names.update(
+            frappe.get_all(
+                "Workspace Sidebar",
+                filters={"module": "TMSX Mobile"},
+                pluck="name",
+            )
+        )
+
+    if not names:
+        sidebar = frappe.new_doc("Workspace Sidebar")
+        sidebar.title = "TMSX App"
+        _fill_sidebar(sidebar, items)
+        sidebar.insert(ignore_permissions=True)
+        return
+
+    for name in names:
+        sidebar = frappe.get_doc("Workspace Sidebar", name)
+        if sidebar.meta.has_field("title"):
+            sidebar.title = "TMSX App"
+        _fill_sidebar(sidebar, items)
+        sidebar.save(ignore_permissions=True)
+
+
+def _fill_sidebar(sidebar, items):
+    if sidebar.meta.has_field("header_icon"):
+        sidebar.header_icon = "leaf"
+    if sidebar.meta.has_field("module") and not sidebar.module:
+        sidebar.module = "TMSX Mobile"
+    if sidebar.meta.has_field("app") and not sidebar.app:
+        sidebar.app = "tmsx_mobile"
+    child_field = "items" if sidebar.meta.has_field("items") else ""
+    if not child_field:
+        return
+    sidebar.set(child_field, [])
+    child_doctype = sidebar.meta.get_field(child_field).options
+    child_meta = frappe.get_meta(child_doctype) if child_doctype else None
+    for shortcut in items:
+        row = {"label": shortcut["label"]}
+        if child_meta and child_meta.has_field("type"):
+            row["type"] = "Link"
+        if child_meta and child_meta.has_field("link_type"):
+            row["link_type"] = shortcut["type"]
+        if child_meta and child_meta.has_field("link_to"):
+            row["link_to"] = shortcut["link_to"]
+        if child_meta and child_meta.has_field("icon"):
+            row["icon"] = shortcut.get("icon") or "leaf"
+        sidebar.append(child_field, row)
 
 
 def _get_or_create_workspace():
@@ -967,18 +1074,18 @@ def _append_shortcut(workspace, shortcut):
         return False
     if not _link_target_exists(shortcut["type"], shortcut["link_to"]):
         return False
-    workspace.append(
-        "shortcuts",
-        {
-            "label": shortcut["label"],
-            "type": shortcut["type"],
-            "link_to": shortcut["link_to"],
-            "color": shortcut.get("color", "Grey"),
-            "doc_view": shortcut.get("doc_view", "List"),
-            "stats_filter": shortcut.get("stats_filter", ""),
-            "format": shortcut.get("format", ""),
-        },
-    )
+    row = {
+        "label": shortcut["label"],
+        "type": shortcut["type"],
+        "link_to": shortcut["link_to"],
+        "color": shortcut.get("color", "Grey"),
+        "doc_view": shortcut.get("doc_view", "List"),
+        "stats_filter": shortcut.get("stats_filter", ""),
+        "format": shortcut.get("format", ""),
+    }
+    if shortcut.get("icon") and frappe.get_meta("Workspace Shortcut").has_field("icon"):
+        row["icon"] = shortcut["icon"]
+    workspace.append("shortcuts", row)
     return True
 
 
@@ -1037,7 +1144,7 @@ def _workspace_content(shortcut_labels, card_labels):
         {
             "id": "tmsx_mobile_header",
             "type": "header",
-            "data": {"text": "TMSX Mobile", "col": 12},
+            "data": {"text": "TMSX App", "col": 12},
         },
         {
             "id": "tmsx_mobile_spacer_1",
