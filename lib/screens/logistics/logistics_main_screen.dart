@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../config/hub_features.dart';
 import '../../state/logistics/delivery_return_state.dart';
 import '../../state/logistics/logistics_delivery_state.dart';
 import '../../state/logistics/logistics_overview_state.dart';
@@ -143,12 +144,15 @@ class _LogisticsMainScreenState extends State<LogisticsMainScreen> {
       state.canReadDoctype('Vehicle'),
       state.canReadDoctype('Delivery Return'),
     ]);
+    final hub = state.appState.hubFeatureEnabled;
+    final delivery = hub(HubFeature.delivery);
+    final trip = hub(HubFeature.deliveryTrip);
     return _LogisticsDoctypePermissions(
-      canReadDeliveryNote: results[0],
-      canReadDeliveryTrip: results[1],
-      canReadDriver: results[2],
-      canReadVehicle: results[3],
-      canReadDeliveryReturn: results[4],
+      canReadDeliveryNote: results[0] && delivery,
+      canReadDeliveryTrip: results[1] && trip,
+      canReadDriver: results[2] && (delivery || trip),
+      canReadVehicle: results[3] && (delivery || trip),
+      canReadDeliveryReturn: results[4] && hub(HubFeature.deliveryReturn),
     );
   }
 }

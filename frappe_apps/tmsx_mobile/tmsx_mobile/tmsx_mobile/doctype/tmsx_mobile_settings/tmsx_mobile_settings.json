@@ -7,17 +7,6 @@
   "engine": "InnoDB",
   "field_order": [
     "enabled",
-    "features_section",
-    "enable_sales",
-    "enable_spg",
-    "enable_collection",
-    "column_break_features",
-    "enable_purchase",
-    "enable_warehouse",
-    "enable_quality_control",
-    "enable_logistics",
-    "enable_approvals",
-    "features_initialized",
     "app_section",
     "app_name",
     "app_tagline",
@@ -37,70 +26,6 @@
       "fieldname": "enabled",
       "fieldtype": "Check",
       "label": "Enabled"
-    },
-    {
-      "fieldname": "features_section",
-      "fieldtype": "Section Break",
-      "label": "Fitur TMSX App"
-    },
-    {
-      "default": "1",
-      "fieldname": "enable_sales",
-      "fieldtype": "Check",
-      "label": "Sales"
-    },
-    {
-      "default": "1",
-      "fieldname": "enable_spg",
-      "fieldtype": "Check",
-      "label": "SPG"
-    },
-    {
-      "default": "1",
-      "fieldname": "enable_collection",
-      "fieldtype": "Check",
-      "label": "Collection"
-    },
-    {
-      "fieldname": "column_break_features",
-      "fieldtype": "Column Break"
-    },
-    {
-      "default": "1",
-      "fieldname": "enable_purchase",
-      "fieldtype": "Check",
-      "label": "Purchase"
-    },
-    {
-      "default": "1",
-      "fieldname": "enable_warehouse",
-      "fieldtype": "Check",
-      "label": "Warehouse"
-    },
-    {
-      "default": "1",
-      "fieldname": "enable_quality_control",
-      "fieldtype": "Check",
-      "label": "Quality Control"
-    },
-    {
-      "default": "1",
-      "fieldname": "enable_logistics",
-      "fieldtype": "Check",
-      "label": "Logistics"
-    },
-    {
-      "default": "1",
-      "fieldname": "enable_approvals",
-      "fieldtype": "Check",
-      "label": "To-do"
-    },
-    {
-      "default": "0",
-      "fieldname": "features_initialized",
-      "fieldtype": "Check",
-      "hidden": 1,
-      "label": "Features Initialized"
     },
     {
       "fieldname": "app_section",

@@ -39,6 +39,7 @@ class DashboardState extends AppStateProxyNotifier {
     appState.currentUser,
     appState.currentEmployee,
     appState.mobileAccess.enabledModules.join(','),
+    appState.hubFeatureSignature,
   ];
 
   FrappeService get frappeService => appState.frappeService;
@@ -55,6 +56,8 @@ class DashboardState extends AppStateProxyNotifier {
   bool get canUseWarehouse => appState.canUseWarehouse;
   bool get canUseLogistics => appState.canUseLogistics;
   bool get canUseApprovals => appState.canUseApprovals;
+  bool hubFeatureEnabled(String featureKey) =>
+      appState.hubFeatureEnabled(featureKey);
 
   Future<void> ensureHrAccess() async {
     if (_canUseAttendance != null) return;

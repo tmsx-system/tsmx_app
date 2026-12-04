@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../../config/hub_features.dart';
 import '../../../state/selling/collection_state.dart';
 import '../../../state/selling/selling_summary_state.dart';
 import '../../../theme/app_colors.dart';
@@ -10,6 +11,13 @@ import 'ar_aging_tab.dart';
 import 'outstanding_invoice_tab.dart';
 import 'customer_payment_schedule_tab.dart';
 import '../shared/sales_ui.dart';
+
+class _CollectionSection {
+  final String label;
+  final Widget child;
+
+  const _CollectionSection({required this.label, required this.child});
+}
 
 class SalesCollectionTab extends StatefulWidget {
   const SalesCollectionTab({super.key});
@@ -52,9 +60,60 @@ class _SalesCollectionTabState extends State<SalesCollectionTab> {
     final selectedCompany = state.sellingCompanyFilter.isNotEmpty
         ? state.sellingCompanyFilter
         : (state.preferredCompany(companies) ?? '');
+    final hub = state.appState.hubFeatureEnabled;
+    final sections = <_CollectionSection>[
+      if (hub(HubFeature.arAging))
+        _CollectionSection(
+          label: 'AR Aging',
+          child: ArAgingTab(
+            key: ValueKey('ar-$selectedCompany'),
+            range: _range,
+            dateBasis: _dateBasis,
+            applyDateFilter: _applyDateFilter,
+          ),
+        ),
+      if (hub(HubFeature.collectionInvoice))
+        _CollectionSection(
+          label: 'Invoice',
+          child: OutstandingInvoiceTab(
+            key: ValueKey('invoice-$selectedCompany'),
+            range: _range,
+            dateBasis: _dateBasis,
+            applyDateFilter: _applyDateFilter,
+          ),
+        ),
+      if (hub(HubFeature.janjiBayar))
+        _CollectionSection(
+          label: 'Janji Bayar',
+          child: CustomerPaymentScheduleTab(
+            key: ValueKey('schedule-$selectedCompany'),
+            range: _range,
+            dateBasis: _dateBasis,
+            applyDateFilter: _applyDateFilter,
+          ),
+        ),
+    ];
+    if (sections.isEmpty) {
+      return const ColoredBox(
+        color: AppColors.background,
+        child: Center(
+          child: Padding(
+            padding: EdgeInsets.all(24),
+            child: Text(
+              'Fitur Collection untuk site ini belum diaktifkan di TMSX Hub.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: AppColors.slate,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     final pagePadding = SalesUi.screenPaddingOf(context);
     return DefaultTabController(
-      length: 3,
+      length: sections.length,
       child: ColoredBox(
         color: AppColors.background,
         child: NestedScrollView(
@@ -92,36 +151,15 @@ class _SalesCollectionTabState extends State<SalesCollectionTab> {
                   12,
                 ),
                 child: SalesPillTabBar(
-                  tabs: const [
-                    Tab(text: 'AR Aging'),
-                    Tab(text: 'Invoice'),
-                    Tab(text: 'Janji Bayar'),
+                  tabs: [
+                    for (final section in sections) Tab(text: section.label),
                   ],
                 ),
               ),
             ),
           ],
           body: TabBarView(
-            children: [
-              ArAgingTab(
-                key: ValueKey('ar-$selectedCompany'),
-                range: _range,
-                dateBasis: _dateBasis,
-                applyDateFilter: _applyDateFilter,
-              ),
-              OutstandingInvoiceTab(
-                key: ValueKey('invoice-$selectedCompany'),
-                range: _range,
-                dateBasis: _dateBasis,
-                applyDateFilter: _applyDateFilter,
-              ),
-              CustomerPaymentScheduleTab(
-                key: ValueKey('schedule-$selectedCompany'),
-                range: _range,
-                dateBasis: _dateBasis,
-                applyDateFilter: _applyDateFilter,
-              ),
-            ],
+            children: [for (final section in sections) section.child],
           ),
         ),
       ),

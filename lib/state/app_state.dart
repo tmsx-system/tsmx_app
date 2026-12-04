@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config/app_config.dart';
+import '../config/hub_features.dart';
 import '../models/sales_order.dart';
 import '../models/sales_order_approval.dart';
 import '../models/purchase_order.dart';
@@ -55,11 +56,15 @@ class _ResolvedFrappeSite {
   final String code;
   final String name;
   final String baseUrl;
+  final bool featuresEnforced;
+  final Set<String> features;
 
   const _ResolvedFrappeSite({
     required this.code,
     required this.name,
     required this.baseUrl,
+    required this.featuresEnforced,
+    required this.features,
   });
 }
 
@@ -114,6 +119,33 @@ class AppState with ChangeNotifier {
   String _selectedSiteCode = '';
   String get selectedSiteCode => _selectedSiteCode;
   String get selectedSiteBaseUrl => _frappeService.baseUrl;
+
+  /// Null means developer.willshine has not sent a feature list yet.
+  Set<String>? _hubEnabledFeatures;
+  bool hubFeatureEnabled(String featureKey) {
+    if (_isSampleMode) return true;
+    final features = _hubEnabledFeatures;
+    if (features == null) return true;
+    return features.contains(featureKey.trim().toLowerCase());
+  }
+
+  String get hubFeatureSignature {
+    final features = _hubEnabledFeatures;
+    if (features == null) return 'open';
+    final keys = features.toList()..sort();
+    return keys.join(',');
+  }
+
+  Set<String> _modulesAllowedByHub(Set<String> modules) {
+    final features = _hubEnabledFeatures;
+    if (features == null) return modules;
+    return {
+      for (final module in modules)
+        if (module == MobileModule.dashboard ||
+            HubFeature.moduleAllowed(module, features))
+          module,
+    };
+  }
   bool get hasSelectedSite => _frappeService.baseUrl.trim().isNotEmpty;
 
   String _userRole = 'Unassigned';
@@ -425,8 +457,16 @@ class AppState with ChangeNotifier {
       return;
     }
 
-    if (_isSampleMode || MobileRoleRegistry.isFullAccessRole(_userRole)) {
+    if (_isSampleMode) {
       _permissionEnabledModules = MobileRoleRegistry.fullAccessModules();
+      notifyListeners();
+      return;
+    }
+
+    if (MobileRoleRegistry.isFullAccessRole(_userRole)) {
+      _permissionEnabledModules = _modulesAllowedByHub(
+        MobileRoleRegistry.fullAccessModules(),
+      );
       notifyListeners();
       return;
     }
@@ -492,7 +532,7 @@ class AppState with ChangeNotifier {
           ..remove(MobileModule.qualityControl);
       }
     }
-    _permissionEnabledModules = enabledModules;
+    _permissionEnabledModules = _modulesAllowedByHub(enabledModules);
     if (!kReleaseMode) {
       developer.log(
         'enabledModules=$_permissionEnabledModules readable=$readable',
@@ -1177,6 +1217,7 @@ class AppState with ChangeNotifier {
         storedName: cfg?['siteName'],
       );
       _selectedSiteCode = (cfg?['siteCode'] ?? '').trim().toUpperCase();
+      _restoreHubFeatures(cfg);
     }
     try {
       final sp = await SharedPreferences.getInstance();
@@ -1190,6 +1231,26 @@ class AppState with ChangeNotifier {
     if (cfg['password'] != null) {
       _frappeService.password = cfg['password'];
     }
+  }
+
+  void _restoreHubFeatures(Map<String, String>? cfg) {
+    if (cfg == null || cfg['hubFeaturesMode'] != 'enforced') {
+      _hubEnabledFeatures = null;
+      return;
+    }
+    _hubEnabledFeatures = {
+      for (final key in (cfg['hubFeatures'] ?? '').split(','))
+        if (key.trim().isNotEmpty) key.trim().toLowerCase(),
+    };
+  }
+
+  void _applyHubFeatures({
+    required bool enforced,
+    required Set<String> features,
+  }) {
+    _hubEnabledFeatures = enforced
+        ? features.map((key) => key.trim().toLowerCase()).where((key) => key.isNotEmpty).toSet()
+        : null;
   }
 
   String _normalizeBaseUrl(String value) {
@@ -1268,13 +1329,22 @@ class AppState with ChangeNotifier {
           ? displayName!.trim()
           : resolved.name,
     );
+    _applyHubFeatures(
+      enforced: resolved.featuresEnforced,
+      features: resolved.features,
+    );
     await _saveFrappeConfigPatch({
       'baseUrl': baseUrl,
       'siteCode': _selectedSiteCode,
       'siteName': _selectedSiteName,
+      'hubFeaturesMode': resolved.featuresEnforced ? 'enforced' : 'open',
+      'hubFeatures': resolved.features.join(','),
     });
     _lastAuthError = null;
     notifyListeners();
+    if (_isAuthenticated) {
+      unawaited(refreshModuleAccessFromPermissions());
+    }
     return true;
   }
 
@@ -1297,6 +1367,8 @@ class AppState with ChangeNotifier {
             : registered.siteCode.trim().toUpperCase(),
         name: registered.siteName,
         baseUrl: baseUrl,
+        featuresEnforced: registered.featuresEnforced,
+        features: registered.features ?? const {},
       );
     } catch (error) {
       _lastAuthError =

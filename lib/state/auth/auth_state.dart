@@ -15,6 +15,7 @@ class AuthState extends AppStateProxyNotifier {
     appState.selectedSiteCode,
     appState.selectedSiteBaseUrl,
     appState.mobileAccess,
+    appState.hubFeatureSignature,
   ];
 
   bool get isAuthenticated => appState.isAuthenticated;
@@ -24,6 +25,8 @@ class AuthState extends AppStateProxyNotifier {
   String get selectedSiteCode => appState.selectedSiteCode;
   String get selectedSiteBaseUrl => appState.selectedSiteBaseUrl;
   MobileAccess get mobileAccess => appState.mobileAccess;
+  bool hubFeatureEnabled(String featureKey) =>
+      appState.hubFeatureEnabled(featureKey);
   bool get canUseSales => appState.canUseSales;
   bool get canUseSpg => appState.canUseSpg;
   bool get canUsePurchase => appState.canUsePurchase;

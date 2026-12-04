@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../config/hub_features.dart';
 import '../../state/purchasing/purchasing_filter_state.dart';
 import '../../theme/app_colors.dart';
 import '../../widgets/erp/erp_item_autocomplete_field.dart';
@@ -273,14 +274,28 @@ class _PurchaseMainScreenState extends State<PurchaseMainScreen> {
       state.canCreateDoctype('Material Request'),
     ]);
     final permissions = _PurchaseDoctypePermissions(
-      canReadPurchaseOrder: results[0],
-      canCreatePurchaseOrder: results[1],
-      canReadPurchaseReceipt: results[2],
-      canCreatePurchaseReceipt: results[3],
-      canReadPurchaseInvoice: results[4],
-      canCreatePurchaseInvoice: results[5],
-      canReadMaterialRequest: results[6],
-      canCreateMaterialRequest: results[7],
+      canReadPurchaseOrder:
+          results[0] && state.appState.hubFeatureEnabled(HubFeature.purchaseOrder),
+      canCreatePurchaseOrder:
+          results[1] && state.appState.hubFeatureEnabled(HubFeature.purchaseOrder),
+      canReadPurchaseReceipt:
+          results[2] &&
+          state.appState.hubFeatureEnabled(HubFeature.purchaseReceipt),
+      canCreatePurchaseReceipt:
+          results[3] &&
+          state.appState.hubFeatureEnabled(HubFeature.purchaseReceipt),
+      canReadPurchaseInvoice:
+          results[4] &&
+          state.appState.hubFeatureEnabled(HubFeature.purchaseInvoice),
+      canCreatePurchaseInvoice:
+          results[5] &&
+          state.appState.hubFeatureEnabled(HubFeature.purchaseInvoice),
+      canReadMaterialRequest:
+          results[6] &&
+          state.appState.hubFeatureEnabled(HubFeature.materialRequest),
+      canCreateMaterialRequest:
+          results[7] &&
+          state.appState.hubFeatureEnabled(HubFeature.materialRequest),
     );
     return permissions;
   }

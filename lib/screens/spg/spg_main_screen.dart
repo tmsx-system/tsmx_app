@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../config/hub_features.dart';
 import '../../state/auth/auth_state.dart';
 import '../../theme/app_colors.dart';
 import '../selling/tukar_guling/tukar_guling_tab.dart';
@@ -47,7 +48,24 @@ class _SpgMainScreenState extends State<SpgMainScreen> {
             ),
           );
         }
-        final showTukarGuling = snapshot.data == true;
+        final auth = context.read<AuthState>();
+        final showActivity = auth.hubFeatureEnabled(
+          HubFeature.spgDailyActivity,
+        );
+        final showReport = auth.hubFeatureEnabled(HubFeature.spgDailyReport);
+        final showTukarGuling =
+            snapshot.data == true &&
+            auth.hubFeatureEnabled(HubFeature.tukarGuling);
+        final showSpg =
+            showActivity ||
+            showReport ||
+            showTukarGuling ||
+            auth.hubFeatureEnabled(HubFeature.spgVisit) ||
+            auth.hubFeatureEnabled(HubFeature.spgAssignment) ||
+            auth.hubFeatureEnabled(HubFeature.storeTargetBySpg);
+        if (!showSpg) {
+          return const _NoSpgFeatureScreen();
+        }
         return RoleMainScreen(
           title: 'SPG & SPM',
           fallbackUsername: 'SPG & SPM',
@@ -57,16 +75,18 @@ class _SpgMainScreenState extends State<SpgMainScreen> {
               selectedIcon: Icon(Icons.home_rounded),
               label: 'Beranda',
             ),
-            const NavigationDestination(
-              icon: Icon(Icons.photo_camera_outlined),
-              selectedIcon: Icon(Icons.photo_camera_rounded),
-              label: 'Activity',
-            ),
-            const NavigationDestination(
-              icon: Icon(Icons.bar_chart_outlined),
-              selectedIcon: Icon(Icons.bar_chart_rounded),
-              label: 'Report',
-            ),
+            if (showActivity)
+              const NavigationDestination(
+                icon: Icon(Icons.photo_camera_outlined),
+                selectedIcon: Icon(Icons.photo_camera_rounded),
+                label: 'Activity',
+              ),
+            if (showReport)
+              const NavigationDestination(
+                icon: Icon(Icons.bar_chart_outlined),
+                selectedIcon: Icon(Icons.bar_chart_rounded),
+                label: 'Report',
+              ),
             if (showTukarGuling)
               const NavigationDestination(
                 icon: Icon(Icons.swap_horiz_outlined),
@@ -76,12 +96,36 @@ class _SpgMainScreenState extends State<SpgMainScreen> {
           ],
           screensBuilder: (onMenuSelected) => [
             SpgOverviewTab(onMenuSelected: onMenuSelected),
-            const SpgDailyActivityTab(),
-            const SpgDailyReportTab(),
+            if (showActivity) const SpgDailyActivityTab(),
+            if (showReport) const SpgDailyReportTab(),
             if (showTukarGuling) const TukarGulingTab(),
           ],
         );
       },
+    );
+  }
+}
+
+class _NoSpgFeatureScreen extends StatelessWidget {
+  const _NoSpgFeatureScreen();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Scaffold(
+      backgroundColor: AppColors.background,
+      body: Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Text(
+            'Fitur SPG untuk site ini belum diaktifkan di TMSX Hub.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: AppColors.slate,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

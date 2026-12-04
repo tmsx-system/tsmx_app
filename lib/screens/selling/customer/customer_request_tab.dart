@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../../config/hub_features.dart';
 import '../../../state/auth/auth_state.dart';
 import '../../../theme/app_colors.dart';
 import 'customer_price_list_tab.dart';
@@ -27,11 +28,12 @@ class _CustomerRequestTabState extends State<CustomerRequestTab> {
       auth.canReadDoctype('NOO Request'),
       auth.canReadDoctype('Promo Request'),
     ]);
+    final customer = auth.hubFeatureEnabled(HubFeature.customer);
     return _CustomerSectionAccess(
-      inactive: results[0],
-      price: results[1],
-      noo: results[2],
-      promo: results[3],
+      inactive: results[0] && customer,
+      price: results[1] && customer,
+      noo: results[2] && auth.hubFeatureEnabled(HubFeature.nooRequest),
+      promo: results[3] && auth.hubFeatureEnabled(HubFeature.promoRequest),
     );
   }
 

@@ -21,6 +21,7 @@ import '../utils/erp_format.dart';
 import '../widgets/erp/clear_app_cache_button.dart';
 import '../utils/erp_error_message.dart';
 import '../widgets/responsive/responsive_layout.dart';
+import '../config/hub_features.dart';
 import '../config/mobile_role_registry.dart';
 import 'auth/login_screen.dart';
 import 'profile/profile_screen.dart';
@@ -90,8 +91,9 @@ class _AppMainScreenState extends State<AppMainScreen> {
 
   List<_MainTabItem> _tabs(DashboardState state, TodoState todoState) {
     final workspaceEntries = _workspaceEntries(state);
-    final singleWorkspace =
-        workspaceEntries.length == 1 && !state.canUseApprovals;
+    final showTodo =
+        state.canUseApprovals && state.hubFeatureEnabled(HubFeature.todo);
+    final singleWorkspace = workspaceEntries.length == 1 && !showTodo;
     final tabs = <_MainTabItem>[
       _MainTabItem(
         keyName: MobileModule.dashboard,
@@ -108,24 +110,26 @@ class _AppMainScreenState extends State<AppMainScreen> {
       ),
     ];
 
-    final todoCount = _totalTodoCount(todoState);
-    tabs.add(
-      _MainTabItem(
-        keyName: MobileModule.approvals,
-        child: const SalesOrderApprovalScreen(
-          embedded: true,
-          title: 'Approval Dokumen',
+    if (showTodo) {
+      final todoCount = _totalTodoCount(todoState);
+      tabs.add(
+        _MainTabItem(
+          keyName: MobileModule.approvals,
+          child: const SalesOrderApprovalScreen(
+            embedded: true,
+            title: 'Approval Dokumen',
+          ),
+          destination: NavigationDestination(
+            icon: _todoIcon(Icons.assignment_outlined, todoCount),
+            selectedIcon: _todoIcon(Icons.assignment_rounded, todoCount),
+            label: _moduleLabel(state, MobileModule.approvals, 'Todo'),
+          ),
+          navIcon: Icons.assignment_outlined,
+          selectedNavIcon: Icons.assignment_rounded,
+          badgeCount: todoCount,
         ),
-        destination: NavigationDestination(
-          icon: _todoIcon(Icons.assignment_outlined, todoCount),
-          selectedIcon: _todoIcon(Icons.assignment_rounded, todoCount),
-          label: _moduleLabel(state, MobileModule.approvals, 'Todo'),
-        ),
-        navIcon: Icons.assignment_outlined,
-        selectedNavIcon: Icons.assignment_rounded,
-        badgeCount: todoCount,
-      ),
-    );
+      );
+    }
 
     tabs.add(
       const _MainTabItem(

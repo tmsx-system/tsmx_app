@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../config/hub_features.dart';
 import '../../state/auth/auth_state.dart';
 import '../../state/selling/selling_filter_state.dart';
 import '../../theme/app_colors.dart';
@@ -25,7 +26,11 @@ class _CollectionMainScreenState extends State<CollectionMainScreen> {
 
   Future<bool> _loadAccess() async {
     final state = context.read<AuthState>();
-    return state.canReadDoctype('Sales Invoice');
+    final invoice = await state.canReadDoctype('Sales Invoice');
+    return invoice &&
+        (state.hubFeatureEnabled(HubFeature.collectionInvoice) ||
+            state.hubFeatureEnabled(HubFeature.janjiBayar) ||
+            state.hubFeatureEnabled(HubFeature.arAging));
   }
 
   @override

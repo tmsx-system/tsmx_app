@@ -397,34 +397,7 @@ def _configured_modules(settings, role_rule, roles):
         if default_modules:
             role_modules |= set(default_modules)
 
-    return sorted(_enabled_feature_modules(settings, role_modules))
-
-
-def _enabled_feature_modules(settings, modules):
-    toggles = {
-        "sales": "enable_sales",
-        "spg": "enable_spg",
-        "collection": "enable_collection",
-        "purchase": "enable_purchase",
-        "stock": "enable_warehouse",
-        "warehouse": "enable_warehouse",
-        "quality_control": "enable_quality_control",
-        "logistics": "enable_logistics",
-        "approvals": "enable_approvals",
-    }
-    if not settings or not getattr(settings, "features_initialized", 0):
-        return modules
-    kept = []
-    for module in modules:
-        fieldname = toggles.get(module)
-        if not fieldname:
-            kept.append(module)
-            continue
-        if cint(getattr(settings, fieldname, 1)):
-            kept.append(module)
-    if "dashboard" not in kept:
-        kept.insert(0, "dashboard")
-    return kept
+    return sorted(role_modules)
 
 
 def _configured_scope(role_rule, fieldname, fallback):

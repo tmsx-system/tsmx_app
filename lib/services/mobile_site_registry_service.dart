@@ -12,12 +12,18 @@ class RegisteredMobileSite {
   final String siteUrl;
   final bool enabled;
 
+  /// Null when the registry response has no feature list yet.
+  final Set<String>? features;
+
   const RegisteredMobileSite({
     required this.siteName,
     required this.siteCode,
     required this.siteUrl,
     required this.enabled,
+    this.features,
   });
+
+  bool get featuresEnforced => features != null;
 
   factory RegisteredMobileSite.fromJson(Map<String, dynamic> json) {
     final siteName =
@@ -25,6 +31,13 @@ class RegisteredMobileSite {
     final siteCode = json['site_code']?.toString() ?? '';
     final siteUrl = json['site_url']?.toString() ?? '';
     final enabledValue = json['enabled'];
+    final featureList = json.containsKey('fitur')
+        ? json['fitur']
+        : json.containsKey('features')
+        ? json['features']
+        : json.containsKey('enabled_features')
+        ? json['enabled_features']
+        : null;
     return RegisteredMobileSite(
       siteName: siteName,
       siteCode: siteCode,
@@ -33,7 +46,42 @@ class RegisteredMobileSite {
           enabledValue == true ||
           enabledValue == 1 ||
           enabledValue?.toString() == '1',
+      features: featureList == null ? null : _featureKeys(featureList),
     );
+  }
+
+  static Set<String> _featureKeys(dynamic raw) {
+    final keys = <String>{};
+    void add(dynamic value, {bool enabled = true}) {
+      if (!enabled) return;
+      final key = value?.toString().trim().toLowerCase() ?? '';
+      if (key.isNotEmpty) keys.add(key);
+    }
+
+    if (raw is String) {
+      for (final part in raw.split(',')) {
+        add(part);
+      }
+      return keys;
+    }
+    if (raw is! List) return keys;
+    for (final item in raw) {
+      if (item is Map) {
+        final enabledValue = item['enabled'];
+        final enabled =
+            enabledValue == null ||
+            enabledValue == true ||
+            enabledValue == 1 ||
+            enabledValue.toString() == '1';
+        add(
+          item['feature_key'] ?? item['feature'] ?? item['name'],
+          enabled: enabled,
+        );
+      } else {
+        add(item);
+      }
+    }
+    return keys;
   }
 }
 

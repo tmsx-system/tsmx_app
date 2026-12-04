@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../config/hub_features.dart';
 import '../../models/erp_summary.dart';
 import '../../models/finance_accounting.dart';
 import '../../state/finance/finance_state.dart';
@@ -67,15 +68,20 @@ class _FinanceMainScreenState extends State<FinanceMainScreen> {
       state.canCreateDoctype('Journal Entry'),
     ]);
 
+    final hub = state.appState.hubFeatureEnabled;
+    final bank = hub(HubFeature.bank);
+    final arAp = hub(HubFeature.arAp);
+    final ledger = hub(HubFeature.generalLedger);
+    final journal = hub(HubFeature.journalEntry);
     return _FinanceAccess(
-      canReadPaymentEntry: results[0],
-      canCreatePaymentEntry: results[1],
-      canReadSalesInvoice: results[2],
-      canReadPurchaseInvoice: results[3],
-      canReadAccount: results[4],
-      canReadGlEntry: results[5],
-      canReadJournalEntry: results[6],
-      canCreateJournalEntry: results[7],
+      canReadPaymentEntry: results[0] && bank,
+      canCreatePaymentEntry: results[1] && bank,
+      canReadSalesInvoice: results[2] && arAp,
+      canReadPurchaseInvoice: results[3] && arAp,
+      canReadAccount: results[4] && bank,
+      canReadGlEntry: results[5] && (bank || ledger),
+      canReadJournalEntry: results[6] && (journal || ledger),
+      canCreateJournalEntry: results[7] && journal,
     );
   }
 

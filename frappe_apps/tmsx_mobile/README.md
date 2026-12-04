@@ -38,8 +38,8 @@ bench --site site.local clear-cache
 bench restart
 ```
 
-Setelah login desk, buka workspace **TMSX App**. Pengaturan on/off ada di
-**TMSX Mobile Settings**, bagian **Fitur TMSX App**.
+Setelah login desk, buka workspace **TMSX App**. Fitur per site diatur di
+`developer.willshine.id`, bukan di **TMSX Mobile Settings**.
 
 Production memakai perintah yang sama, dengan path bench dan nama site production.
 Jangan install ke production sebelum site lokal sudah migrate tanpa error.
@@ -123,18 +123,17 @@ Lalu cek di Desk ERPNext:
 
 ## Setup Wajib Di ERPNext Setelah Install
 
-1. Buka `TMSX Mobile Settings`.
-2. Di bagian **Fitur TMSX App**, nyalakan atau matikan Sales, SPG, Collection, Purchase, Warehouse, Quality Control, Logistics, dan To-do.
-3. Atur `TMSX Mobile Role Module` untuk menentukan menu mobile per role.
-4. Buka Role Permission Manager, pastikan role yang dipakai user punya akses
+1. Buka `TMSX Mobile Settings` hanya untuk nama app, company scope, dan role.
+2. Atur `TMSX Mobile Role Module` untuk menentukan menu mobile per role.
+3. Buka Role Permission Manager, pastikan role yang dipakai user punya akses
    ke DocType yang diperlukan.
-5. Untuk user Sales/SPG/Driver, isi relasi `Employee.user_id` dengan email
+4. Untuk user Sales/SPG/Driver, isi relasi `Employee.user_id` dengan email
    login user.
-6. Untuk SPG, submit `SPG Assignment` dengan Sales Person, customer, dan employee.
+5. Untuk SPG, submit `SPG Assignment` dengan Sales Person, customer, dan employee.
    Submit `Store Target By SPG` agar Item Group di Daily Report terkunci.
-7. Untuk item yang boleh dijual, centang `Allow Sales` / `is_sales_item` di
+6. Untuk item yang boleh dijual, centang `Allow Sales` / `is_sales_item` di
    master Item.
-8. Jika fitur lokasi dipakai, isi latitude/longitude/radius pada Customer atau
+7. Jika fitur lokasi dipakai, isi latitude/longitude/radius pada Customer atau
    Address sesuai field yang dibuat setup.
 
 ## Permission Minimum Per Fitur

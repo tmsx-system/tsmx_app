@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../config/hub_features.dart';
 import '../../state/auth/auth_state.dart';
 import '../../state/selling/sales_order_state.dart';
 import '../../state/selling/selling_summary_state.dart';
@@ -193,13 +194,22 @@ class _SalesMainScreenState extends State<SalesMainScreen> {
     ]);
     final canOpenCustomer =
         results[4] && (results[6] || results[7] || results[8] || results[9]);
+    final customerFeature =
+        state.hubFeatureEnabled(HubFeature.customer) ||
+        state.hubFeatureEnabled(HubFeature.nooRequest) ||
+        state.hubFeatureEnabled(HubFeature.promoRequest);
     return _SalesDoctypePermissions(
-      canReadSalesOrder: results[0],
-      canCreateSalesOrder: results[1],
-      canReadDeliveryNote: results[2],
-      canReadSalesInvoice: results[3],
-      canReadCustomer: canOpenCustomer,
-      canReadTukarGuling: results[5],
+      canReadSalesOrder:
+          results[0] && state.hubFeatureEnabled(HubFeature.salesOrder),
+      canCreateSalesOrder:
+          results[1] && state.hubFeatureEnabled(HubFeature.salesOrder),
+      canReadDeliveryNote:
+          results[2] && state.hubFeatureEnabled(HubFeature.deliveryNote),
+      canReadSalesInvoice:
+          results[3] && state.hubFeatureEnabled(HubFeature.salesInvoice),
+      canReadCustomer: canOpenCustomer && customerFeature,
+      canReadTukarGuling:
+          results[5] && state.hubFeatureEnabled(HubFeature.tukarGuling),
     );
   }
 

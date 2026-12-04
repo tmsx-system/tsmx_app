@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../config/hub_features.dart';
 import '../../state/app_state.dart';
 import '../../state/pos/pos_state.dart';
 import '../../theme/app_colors.dart';
@@ -44,13 +45,20 @@ class _PosMainScreenState extends State<PosMainScreen> {
     ]);
 
     return _PosDoctypePermissions(
-      canReadProfile: results[0],
-      canReadOpening: results[1],
-      canCreateOpening: results[2],
-      canReadInvoice: results[3],
-      canCreateInvoice: results[4],
-      canReadClosing: results[5],
-      canCreateClosing: results[6],
+      canReadProfile:
+          results[0] && state.hubFeatureEnabled(HubFeature.posProfile),
+      canReadOpening:
+          results[1] && state.hubFeatureEnabled(HubFeature.posOpening),
+      canCreateOpening:
+          results[2] && state.hubFeatureEnabled(HubFeature.posOpening),
+      canReadInvoice:
+          results[3] && state.hubFeatureEnabled(HubFeature.posInvoice),
+      canCreateInvoice:
+          results[4] && state.hubFeatureEnabled(HubFeature.posInvoice),
+      canReadClosing:
+          results[5] && state.hubFeatureEnabled(HubFeature.posClosing),
+      canCreateClosing:
+          results[6] && state.hubFeatureEnabled(HubFeature.posClosing),
     );
   }
 

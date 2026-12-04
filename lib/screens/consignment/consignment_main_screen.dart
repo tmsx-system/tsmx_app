@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../config/hub_features.dart';
 import '../../state/app_state.dart';
 import '../../state/pos/pos_state.dart';
 import '../../state/selling/sales_order_state.dart';
@@ -48,13 +49,27 @@ class _ConsignmentMainScreenState extends State<ConsignmentMainScreen> {
 
     return _ConsignmentDoctypePermissions(
       canReadConsigmentDoctype: results[0] || results[1],
-      canReadSalesOrder: results[2],
-      canCreateSalesOrder: results[3],
-      canReadPosInvoice: results[4],
-      canCreatePosInvoice: results[5],
-      canReadStockEntry: results[6],
-      canCreateStockEntry: results[7],
-      canReadReport: results[8],
+      canReadSalesOrder:
+          results[2] &&
+          state.hubFeatureEnabled(HubFeature.consignmentSalesOrder),
+      canCreateSalesOrder:
+          results[3] &&
+          state.hubFeatureEnabled(HubFeature.consignmentSalesOrder),
+      canReadPosInvoice:
+          results[4] &&
+          state.hubFeatureEnabled(HubFeature.consignmentPosInvoice),
+      canCreatePosInvoice:
+          results[5] &&
+          state.hubFeatureEnabled(HubFeature.consignmentPosInvoice),
+      canReadStockEntry:
+          results[6] &&
+          state.hubFeatureEnabled(HubFeature.consignmentTransfer),
+      canCreateStockEntry:
+          results[7] &&
+          state.hubFeatureEnabled(HubFeature.consignmentTransfer),
+      canReadReport:
+          results[8] &&
+          state.hubFeatureEnabled(HubFeature.consignmentStockReport),
     );
   }
 

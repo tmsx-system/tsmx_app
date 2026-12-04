@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../config/hub_features.dart';
 import '../../state/warehouse/warehouse_stock_state.dart';
 import '../../theme/app_colors.dart';
 import '../../widgets/responsive/responsive_layout.dart';
@@ -190,17 +191,24 @@ class _WarehouseMainScreenState extends State<WarehouseMainScreen> {
       state.canReadDoctype('Quality Inspection'),
       state.canReadDoctype('Reject'),
     ]);
+    final hub = state.appState.hubFeatureEnabled;
+    final stock = hub(HubFeature.stock) || hub(HubFeature.stockOpname);
     final permissions = _WarehouseDoctypePermissions(
       canReadWarehouse: results[0],
-      canReadBin: results[1],
-      canReadStockLedger: results[2],
-      canReadStockEntry: results[3],
-      canCreateStockEntry: results[4],
-      canReadStockReconciliation: results[5],
-      canCreateStockReconciliation: results[6],
-      canReadQualityInspection: results[7] || results[8] || results[9],
-      canCreateQualityInspection: results[8],
-      canReadReject: results[10],
+      canReadBin: results[1] && stock,
+      canReadStockLedger: results[2] && stock,
+      canReadStockEntry: results[3] && hub(HubFeature.stockEntry),
+      canCreateStockEntry: results[4] && hub(HubFeature.stockEntry),
+      canReadStockReconciliation:
+          results[5] && hub(HubFeature.stockReconciliation),
+      canCreateStockReconciliation:
+          results[6] && hub(HubFeature.stockReconciliation),
+      canReadQualityInspection:
+          (results[9] && hub(HubFeature.qualityInspection)) ||
+          ((results[7] || results[8]) && hub(HubFeature.ripeningMonitoring)),
+      canCreateQualityInspection:
+          results[8] && hub(HubFeature.ripeningMonitoring),
+      canReadReject: results[10] && hub(HubFeature.reject),
     );
     return permissions;
   }

@@ -852,20 +852,6 @@ def setup_mobile_settings():
     settings.default_modules = frappe.as_json(["dashboard"])
     settings.use_employee_company_scope = 1
     settings.allow_all_companies_for_system_manager = 1
-    if settings.meta.has_field("features_initialized") and not settings.features_initialized:
-        for fieldname in (
-            "enable_sales",
-            "enable_spg",
-            "enable_collection",
-            "enable_purchase",
-            "enable_warehouse",
-            "enable_quality_control",
-            "enable_logistics",
-            "enable_approvals",
-        ):
-            if settings.meta.has_field(fieldname):
-                settings.set(fieldname, 1)
-        settings.features_initialized = 1
 
     existing_rows = {row.role: row for row in settings.role_modules or []}
     for role, modules in DEFAULT_ROLE_MODULES.items():
