@@ -785,10 +785,7 @@ def _restore_standard_erp_permissions():
     for doctype in doctypes:
         if not frappe.db.exists("DocType", doctype) or _is_tmsx_doctype(doctype):
             continue
-        frappe.db.delete(
-            "Custom DocPerm",
-            {"parent": doctype, "parenttype": "DocType"},
-        )
+        frappe.db.sql("DELETE FROM `tabCustom DocPerm` WHERE parent=%s", doctype)
 
 
 def _ensure_custom_docperm(doctype, role, permissions):
