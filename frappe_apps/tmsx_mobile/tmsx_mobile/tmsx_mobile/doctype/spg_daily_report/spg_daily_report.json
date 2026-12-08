@@ -30,7 +30,7 @@
   "permissions": [
     {"create": 1, "delete": 1, "export": 1, "read": 1, "report": 1, "role": "System Manager", "select": 1, "write": 1},
     {"create": 1, "delete": 1, "export": 1, "read": 1, "report": 1, "role": "Developer", "select": 1, "write": 1},
-    {"create": 1, "delete": 1, "export": 1, "read": 1, "report": 1, "role": "Admin Sales", "select": 1, "write": 1},
+    {"create": 1, "delete": 1, "export": 1, "read": 1, "report": 1, "role": "Sales Admin", "select": 1, "write": 1},
     {"create": 1, "export": 1, "read": 1, "role": "SPG", "select": 1, "write": 1}
   ],
   "sort_field": "report_date",
