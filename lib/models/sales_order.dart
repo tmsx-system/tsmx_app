@@ -77,6 +77,7 @@ class SalesOrder {
   final String sellingPriceList;
   final String priceListCurrency;
   final String paymentTermsTemplate;
+  final String shippingAddressName;
   final String costCenter;
   final String noted;
   final String poNo;
@@ -104,6 +105,7 @@ class SalesOrder {
     this.sellingPriceList = '',
     this.priceListCurrency = '',
     this.paymentTermsTemplate = '',
+    this.shippingAddressName = '',
     this.costCenter = '',
     this.noted = '',
     this.poNo = '',
@@ -183,6 +185,8 @@ class SalesOrder {
       priceListCurrency: json['price_list_currency']?.toString() ?? '',
       paymentTermsTemplate:
           json['payment_terms_template']?.toString().trim() ?? '',
+      shippingAddressName:
+          json['shipping_address_name']?.toString().trim() ?? '',
       costCenter: json['cost_center']?.toString() ?? '',
       noted: json['noted']?.toString() ?? '',
       poNo: json['po_no']?.toString().trim() ?? '',
@@ -214,6 +218,7 @@ class SalesOrder {
     String? sellingPriceList,
     String? priceListCurrency,
     String? paymentTermsTemplate,
+    String? shippingAddressName,
     String? costCenter,
     String? noted,
     String? poNo,
@@ -242,6 +247,7 @@ class SalesOrder {
       priceListCurrency: priceListCurrency ?? this.priceListCurrency,
       paymentTermsTemplate:
           paymentTermsTemplate ?? this.paymentTermsTemplate,
+      shippingAddressName: shippingAddressName ?? this.shippingAddressName,
       costCenter: costCenter ?? this.costCenter,
       noted: noted ?? this.noted,
       poNo: poNo ?? this.poNo,

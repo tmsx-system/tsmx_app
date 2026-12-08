@@ -59,6 +59,9 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
   String? _selectedCurrency;
   String? _selectedPriceList;
   String? _selectedPaymentTermsTemplate;
+  String? _selectedShippingAddressName;
+  List<_ShippingAddressOption> _shippingAddressOptions = [];
+  bool _loadingShippingAddresses = false;
   String? _priceListCurrency;
 
   TextEditingController? _itemTextController;
@@ -491,6 +494,99 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
       _scheduleRepriceAllItems();
     } catch (_) {
       // Customer defaults are optional; manual selectors remain available.
+    }
+  }
+
+  Future<void> _loadShippingAddresses(String customerId) async {
+    final customer = customerId.trim();
+    if (!mounted) return;
+    if (customer.isEmpty) {
+      setState(() {
+        _shippingAddressOptions = [];
+        _selectedShippingAddressName = null;
+        _loadingShippingAddresses = false;
+      });
+      return;
+    }
+
+    setState(() => _loadingShippingAddresses = true);
+    try {
+      final rows = await context.read<SalesOrderState>().frappeService.fetchResource(
+        'Address',
+        fields: const [
+          'name',
+          'address_line1',
+          'city',
+          'state',
+          'country',
+          'is_shipping_address',
+        ],
+        filters: [
+          ['disabled', '=', 0],
+          ['Dynamic Link', 'link_doctype', '=', 'Customer'],
+          ['Dynamic Link', 'link_name', '=', customer],
+        ],
+        orderBy: 'name asc',
+        limit: 100,
+      );
+      if (!mounted || _customerCtrl.text.trim() != customer) return;
+
+      final options = <_ShippingAddressOption>[];
+      for (final row in rows) {
+        final name = row['name']?.toString().trim() ?? '';
+        if (name.isEmpty) continue;
+        final isShipping =
+            row['is_shipping_address'] == 1 ||
+            row['is_shipping_address'] == true ||
+            row['is_shipping_address'] == '1';
+        final subtitle = [
+          row['country']?.toString().trim() ?? '',
+          row['state']?.toString().trim() ?? '',
+          row['city']?.toString().trim() ?? '',
+        ].where((part) => part.isNotEmpty).join(', ');
+        options.add(
+          _ShippingAddressOption(
+            name: name,
+            subtitle: subtitle,
+            isShipping: isShipping,
+          ),
+        );
+      }
+      options.sort((a, b) {
+        if (a.isShipping != b.isShipping) return a.isShipping ? -1 : 1;
+        return a.name.compareTo(b.name);
+      });
+
+      final current = _selectedShippingAddressName?.trim() ?? '';
+      String? selected;
+      if (current.isNotEmpty && options.any((option) => option.name == current)) {
+        selected = current;
+      } else if (current.isNotEmpty) {
+        options.insert(
+          0,
+          _ShippingAddressOption(name: current, subtitle: '', isShipping: false),
+        );
+        selected = current;
+      } else {
+        for (final option in options) {
+          if (option.isShipping) {
+            selected = option.name;
+            break;
+          }
+        }
+        selected ??= options.length == 1 ? options.first.name : null;
+      }
+
+      setState(() {
+        _shippingAddressOptions = options;
+        _selectedShippingAddressName = selected;
+      });
+    } catch (_) {
+      if (!mounted || _customerCtrl.text.trim() != customer) return;
+    } finally {
+      if (mounted && _customerCtrl.text.trim() == customer) {
+        setState(() => _loadingShippingAddresses = false);
+      }
     }
   }
 
@@ -1939,8 +2035,13 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
     }
 
     if (selectedCustomerId != null && mounted) {
-      setState(() => _applyCustomerSelection(selectedCustomerId!));
+      setState(() {
+        _applyCustomerSelection(selectedCustomerId!);
+        _selectedShippingAddressName = null;
+        _shippingAddressOptions = [];
+      });
       await _applyCustomerErpDefaults(selectedCustomerId);
+      await _loadShippingAddresses(selectedCustomerId);
       await _loadCustomerInsight();
     }
 
@@ -2317,6 +2418,7 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
           sellingPriceList: _selectedPriceList,
           priceListCurrency: _priceListCurrency,
           paymentTermsTemplate: _selectedPaymentTermsTemplate,
+          shippingAddressName: _selectedShippingAddressName ?? '',
           ignorePricingRule: false,
           salesPerson: _selectedSalesPerson,
           noted: _notedCtrl.text.trim(),
@@ -2337,6 +2439,7 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
           sellingPriceList: _selectedPriceList,
           priceListCurrency: _priceListCurrency,
           paymentTermsTemplate: _selectedPaymentTermsTemplate,
+          shippingAddressName: _selectedShippingAddressName ?? '',
           salesPerson: _selectedSalesPerson,
           noted: _notedCtrl.text.trim(),
           poNo: _poNoCtrl.text.trim(),
@@ -2833,6 +2936,9 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
       _selectedPriceList = order.sellingPriceList.isNotEmpty
           ? order.sellingPriceList
           : _selectedPriceList;
+      if (order.shippingAddressName.isNotEmpty) {
+        _selectedShippingAddressName = order.shippingAddressName;
+      }
       if (order.paymentTermsTemplate.isNotEmpty) {
         _selectedPaymentTermsTemplate = order.paymentTermsTemplate;
         if (!_paymentTermsOptions.contains(order.paymentTermsTemplate)) {
@@ -2897,6 +3003,10 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
     }
     _loadCustomerInsight(repriceItems: false);
     _scheduleCalculateTotal();
+    final customerId = order.customerId.trim();
+    if (customerId.isNotEmpty) {
+      _loadShippingAddresses(customerId);
+    }
   }
 
   String _savedListRateText(SalesOrderItem item) {
@@ -4137,6 +4247,17 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
                   onRemove: (index) => setState(() => _photos.removeAt(index)),
                 ),
 
+                const SizedBox(height: 16),
+
+                _ShippingAddressCard(
+                  customerSelected: _customerCtrl.text.trim().isNotEmpty,
+                  loading: _loadingShippingAddresses,
+                  options: _shippingAddressOptions,
+                  selectedName: _selectedShippingAddressName,
+                  onSelected: (value) =>
+                      setState(() => _selectedShippingAddressName = value),
+                ),
+
                 const SizedBox(height: 24),
               ],
             ),
@@ -4786,6 +4907,122 @@ class _InsightMetric extends StatelessWidget {
               color: warning ? Colors.red : AppColors.navy,
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ShippingAddressOption {
+  final String name;
+  final String subtitle;
+  final bool isShipping;
+
+  const _ShippingAddressOption({
+    required this.name,
+    required this.subtitle,
+    required this.isShipping,
+  });
+}
+
+class _ShippingAddressCard extends StatelessWidget {
+  final bool customerSelected;
+  final bool loading;
+  final List<_ShippingAddressOption> options;
+  final String? selectedName;
+  final ValueChanged<String?> onSelected;
+
+  const _ShippingAddressCard({
+    required this.customerSelected,
+    required this.loading,
+    required this.options,
+    required this.selectedName,
+    required this.onSelected,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    _ShippingAddressOption? selected;
+    for (final option in options) {
+      if (option.name == selectedName) {
+        selected = option;
+        break;
+      }
+    }
+    final helper = !customerSelected
+        ? 'Pilih customer dulu untuk melihat alamat kirim.'
+        : loading
+        ? 'Memuat alamat customer...'
+        : options.isEmpty
+        ? 'Customer ini belum punya Address.'
+        : 'Hanya alamat yang terhubung ke customer ini.';
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.white,
+        borderRadius: BorderRadius.circular(12),
+        boxShadow: AppColors.cardShadow,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'Shipping Address',
+            style: TextStyle(fontWeight: FontWeight.w800),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: 4, bottom: 10),
+            child: Text(
+              helper,
+              style: const TextStyle(fontSize: 11, color: AppColors.slate),
+            ),
+          ),
+          if (loading)
+            const LinearProgressIndicator(minHeight: 2)
+          else
+            ErpItemAutocompleteField(
+              key: ValueKey('shipping-address:${selectedName ?? ''}'),
+              label: 'Shipping Address Name',
+              selectedId: selected?.name,
+              decoration: InputDecoration(
+                labelText: 'Shipping Address Name',
+                hintText: customerSelected
+                    ? 'Pilih alamat kirim'
+                    : 'Customer belum dipilih',
+                filled: true,
+                fillColor: AppColors.background,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(
+                    color: AppColors.primary.withValues(alpha: 0.2),
+                  ),
+                ),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 12,
+                ),
+              ),
+              options: options
+                  .map(
+                    (address) => ErpItemOption(
+                      id: address.name,
+                      label: address.name,
+                      subtitle: address.subtitle.isEmpty
+                          ? null
+                          : address.subtitle,
+                    ),
+                  )
+                  .toList(),
+              onSelected: customerSelected ? onSelected : (_) {},
+            ),
+          if (selected != null && selected.subtitle.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              selected.subtitle,
+              style: const TextStyle(color: AppColors.slate, fontSize: 12),
+            ),
+          ],
         ],
       ),
     );

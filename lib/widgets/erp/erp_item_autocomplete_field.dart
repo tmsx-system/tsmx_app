@@ -8,8 +8,9 @@ import '../responsive/responsive_layout.dart';
 class ErpItemOption {
   final String id;
   final String label;
+  final String? subtitle;
 
-  const ErpItemOption({required this.id, required this.label});
+  const ErpItemOption({required this.id, required this.label, this.subtitle});
 }
 
 class ErpItemAutocompleteField extends StatefulWidget {
@@ -418,7 +419,14 @@ class _ErpItemSearchSheetState extends State<_ErpItemSearchSheet> {
                                   fontWeight: FontWeight.w900,
                                 ),
                               ),
-                              subtitle: option.id == option.label
+                              subtitle:
+                                  option.subtitle?.trim().isNotEmpty == true
+                                  ? Text(
+                                      option.subtitle!.trim(),
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                    )
+                                  : option.id == option.label
                                   ? null
                                   : Text(
                                       option.id,

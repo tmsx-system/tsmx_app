@@ -5914,6 +5914,7 @@ class AppState with ChangeNotifier {
     String? sellingPriceList,
     String? priceListCurrency,
     String? paymentTermsTemplate,
+    String? shippingAddressName,
     bool ignorePricingRule = false,
     String? salesPerson,
     List<Map<String, dynamic>>? salesTeam,
@@ -5965,6 +5966,11 @@ class AppState with ChangeNotifier {
       if (paymentTermsTemplate != null &&
           paymentTermsTemplate.trim().isNotEmpty)
         'payment_terms_template': paymentTermsTemplate.trim(),
+      if (shippingAddressName != null &&
+          shippingAddressName.trim().isNotEmpty) ...{
+        'shipping_address_name': shippingAddressName.trim(),
+        'shipping_address': await _addressDisplay(shippingAddressName.trim()),
+      },
       'ignore_pricing_rule': ignorePricingRule ? 1 : 0,
       'transaction_date': (transactionDate ?? DateTime.now())
           .toIso8601String()
@@ -6046,6 +6052,7 @@ class AppState with ChangeNotifier {
     String? sellingPriceList,
     String? priceListCurrency,
     String? paymentTermsTemplate,
+    String? shippingAddressName,
     bool? ignorePricingRule,
     String? salesPerson,
     List<Map<String, dynamic>>? salesTeam,
@@ -6150,6 +6157,14 @@ class AppState with ChangeNotifier {
       }
     }
 
+    if (shippingAddressName != null) {
+      final addressName = shippingAddressName.trim();
+      updates['shipping_address_name'] = addressName;
+      updates['shipping_address'] = addressName.isEmpty
+          ? ''
+          : await _addressDisplay(addressName);
+    }
+
     if (updates.isEmpty) {
       throw Exception('No fields to update.');
     }
@@ -6166,6 +6181,18 @@ class AppState with ChangeNotifier {
     }
     unawaited(refreshDashboardSummaryForCurrentAccess(silent: true));
     return updatedOrder;
+  }
+
+  Future<String> _addressDisplay(String addressName) async {
+    try {
+      final display = await _frappeService.callMethod(
+        'frappe.contacts.doctype.address.address.get_address_display',
+        args: {'address_dict': addressName},
+      );
+      return display?.toString().trim() ?? '';
+    } catch (_) {
+      return '';
+    }
   }
 
   Future<bool> _salesOrderHasAddressMismatch(
