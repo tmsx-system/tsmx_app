@@ -58,6 +58,7 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
   bool _totalScheduled = false;
   String? _selectedCurrency;
   String? _selectedPriceList;
+  String? _selectedPaymentTermsTemplate;
   String? _priceListCurrency;
 
   TextEditingController? _itemTextController;
@@ -418,6 +419,14 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
         ],
         keyFragments: const ['cost_center', 'costcentre'],
       );
+      final defaultPaymentTerms = resolveDefault(
+        fields: const [
+          'payment_terms',
+          'default_payment_terms_template',
+          'payment_terms_template',
+        ],
+        keyFragments: const ['payment_terms'],
+      );
       final defaultWarehouse = resolveDefault(
         fields: const [
           'warehouse',
@@ -459,9 +468,17 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
           break;
         }
       }
+      final paymentTerms = defaultPaymentTerms.trim();
+      if (paymentTerms.isNotEmpty &&
+          !_paymentTermsOptions.contains(paymentTerms)) {
+        _paymentTermsOptions = [..._paymentTermsOptions, paymentTerms];
+      }
       setState(() {
         _selectedCenter = matchingCostCenter;
         _selectedWarehouse = matchingWarehouse;
+        if (paymentTerms.isNotEmpty) {
+          _selectedPaymentTermsTemplate = paymentTerms;
+        }
         if (appState.mobileAccess.isSalesUser) {
           _selectedSalesPerson = appState.currentSalesPerson;
         } else {
@@ -2299,6 +2316,7 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
           currency: _selectedCurrency,
           sellingPriceList: _selectedPriceList,
           priceListCurrency: _priceListCurrency,
+          paymentTermsTemplate: _selectedPaymentTermsTemplate,
           ignorePricingRule: false,
           salesPerson: _selectedSalesPerson,
           noted: _notedCtrl.text.trim(),
@@ -2318,6 +2336,7 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
           currency: _selectedCurrency,
           sellingPriceList: _selectedPriceList,
           priceListCurrency: _priceListCurrency,
+          paymentTermsTemplate: _selectedPaymentTermsTemplate,
           salesPerson: _selectedSalesPerson,
           noted: _notedCtrl.text.trim(),
           poNo: _poNoCtrl.text.trim(),
@@ -2814,6 +2833,15 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
       _selectedPriceList = order.sellingPriceList.isNotEmpty
           ? order.sellingPriceList
           : _selectedPriceList;
+      if (order.paymentTermsTemplate.isNotEmpty) {
+        _selectedPaymentTermsTemplate = order.paymentTermsTemplate;
+        if (!_paymentTermsOptions.contains(order.paymentTermsTemplate)) {
+          _paymentTermsOptions = [
+            ..._paymentTermsOptions,
+            order.paymentTermsTemplate,
+          ];
+        }
+      }
       _priceListCurrency = order.priceListCurrency.isNotEmpty
           ? order.priceListCurrency
           : _priceListCurrency;
@@ -3749,6 +3777,43 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
                           ),
                         ),
                       ],
+                      const SizedBox(height: 12),
+                      ErpItemAutocompleteField(
+                        key: ValueKey(
+                          'payment-terms:${_selectedPaymentTermsTemplate ?? ''}',
+                        ),
+                        label: 'Payment Terms',
+                        selectedId:
+                            _paymentTermsOptions.contains(
+                              _selectedPaymentTermsTemplate,
+                            )
+                            ? _selectedPaymentTermsTemplate
+                            : null,
+                        decoration: InputDecoration(
+                          labelText: 'Payment Terms',
+                          filled: true,
+                          fillColor: AppColors.background,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                            borderSide: BorderSide(
+                              color: AppColors.primary.withValues(alpha: 0.2),
+                            ),
+                          ),
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 12,
+                          ),
+                        ),
+                        options: _paymentTermsOptions
+                            .map(
+                              (terms) =>
+                                  ErpItemOption(id: terms, label: terms),
+                            )
+                            .toList(),
+                        onSelected: (value) => setState(
+                          () => _selectedPaymentTermsTemplate = value,
+                        ),
+                      ),
                     ],
                   ),
                 ),

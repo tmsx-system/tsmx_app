@@ -5913,6 +5913,7 @@ class AppState with ChangeNotifier {
     String? currency,
     String? sellingPriceList,
     String? priceListCurrency,
+    String? paymentTermsTemplate,
     bool ignorePricingRule = false,
     String? salesPerson,
     List<Map<String, dynamic>>? salesTeam,
@@ -5961,6 +5962,9 @@ class AppState with ChangeNotifier {
         'selling_price_list': sellingPriceList.trim(),
       if (priceListCurrency != null && priceListCurrency.trim().isNotEmpty)
         'price_list_currency': priceListCurrency.trim(),
+      if (paymentTermsTemplate != null &&
+          paymentTermsTemplate.trim().isNotEmpty)
+        'payment_terms_template': paymentTermsTemplate.trim(),
       'ignore_pricing_rule': ignorePricingRule ? 1 : 0,
       'transaction_date': (transactionDate ?? DateTime.now())
           .toIso8601String()
@@ -6041,6 +6045,7 @@ class AppState with ChangeNotifier {
     String? currency,
     String? sellingPriceList,
     String? priceListCurrency,
+    String? paymentTermsTemplate,
     bool? ignorePricingRule,
     String? salesPerson,
     List<Map<String, dynamic>>? salesTeam,
@@ -6075,6 +6080,8 @@ class AppState with ChangeNotifier {
         'selling_price_list': sellingPriceList.trim(),
       if (priceListCurrency != null && priceListCurrency.trim().isNotEmpty)
         'price_list_currency': priceListCurrency.trim(),
+      if (paymentTermsTemplate != null)
+        'payment_terms_template': paymentTermsTemplate.trim(),
       if (ignorePricingRule != null)
         'ignore_pricing_rule': ignorePricingRule ? 1 : 0,
       if (transactionDate != null)
