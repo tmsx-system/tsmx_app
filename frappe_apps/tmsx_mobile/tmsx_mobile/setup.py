@@ -747,10 +747,14 @@ def setup_mobile_permissions():
     if not frappe.db.exists("DocType", "Custom DocPerm"):
         return
 
+    _restore_standard_erp_permissions()
+
     for role, doctypes in MOBILE_ROLE_DOCTYPE_PERMISSIONS.items():
         if not frappe.db.exists("Role", role):
             continue
         for doctype, permissions in doctypes.items():
+            if not _is_tmsx_doctype(doctype):
+                continue
             _ensure_custom_docperm(doctype, role, permissions)
 
     for report_name, roles in MOBILE_REPORT_ROLES.items():
@@ -758,6 +762,33 @@ def setup_mobile_permissions():
 
     frappe.clear_cache()
     frappe.db.commit()
+
+
+def _is_tmsx_doctype(doctype):
+    if not frappe.db.exists("DocType", doctype):
+        return False
+    return frappe.db.get_value("DocType", doctype, "module") == "TMSX Mobile"
+
+
+def _restore_standard_erp_permissions():
+    """Drop Custom DocPerm rows on standard ERPNext documents.
+
+    Frappe ignores the built-in permission list once any Custom DocPerm
+    exists. Removing those rows returns Customer, Supplier, and the other
+    standard documents to the ERPNext permission manager defaults.
+    """
+    doctypes = {
+        doctype
+        for permissions in MOBILE_ROLE_DOCTYPE_PERMISSIONS.values()
+        for doctype in permissions
+    }
+    for doctype in doctypes:
+        if not frappe.db.exists("DocType", doctype) or _is_tmsx_doctype(doctype):
+            continue
+        frappe.db.delete(
+            "Custom DocPerm",
+            {"parent": doctype, "parenttype": "DocType"},
+        )
 
 
 def _ensure_custom_docperm(doctype, role, permissions):
