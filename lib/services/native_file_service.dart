@@ -26,4 +26,20 @@ class NativeFileService {
       return null;
     }
   }
+
+  Future<bool> openFile({
+    required String path,
+    required String mimeType,
+  }) async {
+    if (!Platform.isAndroid) return false;
+    try {
+      final opened = await _channel.invokeMethod<bool>('openFile', {
+        'path': path,
+        'mimeType': mimeType,
+      });
+      return opened == true;
+    } catch (_) {
+      return false;
+    }
+  }
 }

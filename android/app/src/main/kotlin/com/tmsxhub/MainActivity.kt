@@ -12,6 +12,7 @@ import android.content.pm.PackageManager
 import android.os.Environment
 import android.os.Build
 import android.provider.MediaStore
+import androidx.core.content.FileProvider
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.plugin.common.MethodChannel
@@ -63,6 +64,11 @@ class MainActivity : FlutterActivity() {
                     call.argument<String>("fileName"),
                     call.argument<String>("mimeType"),
                     call.argument<String>("subdirectory"),
+                    result,
+                )
+                "openFile" -> openFile(
+                    call.argument<String>("path"),
+                    call.argument<String>("mimeType"),
                     result,
                 )
                 else -> result.notImplemented()
@@ -163,6 +169,34 @@ class MainActivity : FlutterActivity() {
             .build()
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.notify(id, notification)
+    }
+
+    private fun openFile(
+        path: String?,
+        mimeType: String?,
+        result: MethodChannel.Result,
+    ) {
+        try {
+            val file = File(path ?: "")
+            if (!file.exists() || !file.isFile) {
+                result.error("FILE_NOT_FOUND", "File not found", path)
+                return
+            }
+            val mime = mimeType?.takeIf { it.isNotBlank() } ?: "application/pdf"
+            val uri = FileProvider.getUriForFile(
+                this,
+                "$packageName.fileprovider",
+                file,
+            )
+            val view = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mime)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(view, "Buka dengan"))
+            result.success(true)
+        } catch (error: Exception) {
+            result.error("OPEN_FAILED", error.message, null)
+        }
     }
 
     private fun saveFileToDownloads(

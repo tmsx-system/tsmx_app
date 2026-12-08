@@ -1,9 +1,11 @@
-import 'dart:typed_data';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
-import 'package:printing/printing.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 
+import '../../services/native_file_service.dart';
 import '../../theme/app_colors.dart';
 
 class ErpAttachmentPhotos extends StatelessWidget {
@@ -96,8 +98,8 @@ class ErpAttachmentPhotos extends StatelessWidget {
                         ? null
                         : {'cookie': cookie!},
                     fit: BoxFit.cover,
-                    cacheWidth: 480,
-                    filterQuality: FilterQuality.medium,
+                    cacheWidth: 280,
+                    filterQuality: FilterQuality.low,
                     errorBuilder: (_, _, _) => const ColoredBox(
                       color: AppColors.background,
                       child: Icon(
@@ -116,55 +118,10 @@ class ErpAttachmentPhotos extends StatelessWidget {
               final name = file['file_name']?.toString().trim().isNotEmpty == true
                   ? file['file_name'].toString()
                   : 'Dokumen.pdf';
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Material(
-                  color: AppColors.background,
-                  borderRadius: BorderRadius.circular(14),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(14),
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => _ErpAttachmentPdfPage(
-                          title: name,
-                          url: _url(file),
-                          cookie: cookie,
-                        ),
-                      ),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 10,
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(
-                            Icons.picture_as_pdf_outlined,
-                            color: AppColors.primary,
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              name,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: AppColors.navy,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ),
-                          const Icon(
-                            Icons.chevron_right_rounded,
-                            color: AppColors.slate,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
+              return _PdfAttachmentTile(
+                name: name,
+                url: _url(file),
+                cookie: cookie,
               );
             }),
           ],
@@ -237,6 +194,8 @@ class _ErpAttachmentPhotoPage extends StatelessWidget {
                 ? null
                 : {'cookie': cookie!},
             fit: BoxFit.contain,
+            cacheWidth: 1400,
+            filterQuality: FilterQuality.low,
             errorBuilder: (_, _, _) => const Padding(
               padding: EdgeInsets.all(24),
               child: Text(
@@ -252,81 +211,142 @@ class _ErpAttachmentPhotoPage extends StatelessWidget {
   }
 }
 
-class _ErpAttachmentPdfPage extends StatefulWidget {
-  final String title;
+class _PdfAttachmentTile extends StatefulWidget {
+  final String name;
   final String url;
   final String? cookie;
 
-  const _ErpAttachmentPdfPage({
-    required this.title,
+  const _PdfAttachmentTile({
+    required this.name,
     required this.url,
     required this.cookie,
   });
 
   @override
-  State<_ErpAttachmentPdfPage> createState() => _ErpAttachmentPdfPageState();
+  State<_PdfAttachmentTile> createState() => _PdfAttachmentTileState();
 }
 
-class _ErpAttachmentPdfPageState extends State<_ErpAttachmentPdfPage> {
-  late final Future<Uint8List> _bytes = _load();
+class _PdfAttachmentTileState extends State<_PdfAttachmentTile> {
+  bool _opening = false;
 
-  Future<Uint8List> _load() async {
-    final response = await http.get(
-      Uri.parse(widget.url),
-      headers: widget.cookie == null || widget.cookie!.isEmpty
-          ? null
-          : {'cookie': widget.cookie!},
-    );
-    if (response.statusCode >= 400 || response.bodyBytes.isEmpty) {
-      throw Exception('PDF tidak bisa dibuka');
+  Future<void> _open() async {
+    if (_opening) return;
+    setState(() => _opening = true);
+    try {
+      final file = await _downloadPdf(
+        url: widget.url,
+        fileName: widget.name,
+        cookie: widget.cookie,
+      );
+      final opened = await NativeFileService.instance.openFile(
+        path: file.path,
+        mimeType: 'application/pdf',
+      );
+      if (!opened) {
+        await SharePlus.instance.share(
+          ShareParams(
+            files: [XFile(file.path, mimeType: 'application/pdf')],
+            subject: widget.name,
+          ),
+        );
+      }
+    } catch (error) {
+      if (!mounted) return;
+      final message = error
+          .toString()
+          .replaceFirst('Exception: ', '')
+          .replaceAll(RegExp(r'<[^>]*>'), '')
+          .trim();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(message.isEmpty ? 'PDF tidak bisa dibuka.' : message)),
+      );
+    } finally {
+      if (mounted) setState(() => _opening = false);
     }
-    return response.bodyBytes;
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppColors.background,
-      appBar: AppBar(
-        backgroundColor: AppColors.white,
-        foregroundColor: AppColors.navy,
-        surfaceTintColor: Colors.transparent,
-        title: Text(
-          widget.title,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
-        ),
-      ),
-      body: FutureBuilder<Uint8List>(
-        future: _bytes,
-        builder: (context, snapshot) {
-          if (snapshot.hasError) {
-            return const Center(
-              child: Padding(
-                padding: EdgeInsets.all(24),
-                child: Text(
-                  'PDF tidak bisa ditampilkan.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: AppColors.slate,
-                    fontWeight: FontWeight.w700,
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Material(
+        color: AppColors.background,
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: _opening ? null : _open,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.picture_as_pdf_outlined,
+                  color: AppColors.primary,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    widget.name,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: AppColors.navy,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                    ),
                   ),
                 ),
-              ),
-            );
-          }
-          if (!snapshot.hasData) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          return PdfPreview(
-            build: (_) async => snapshot.data!,
-            canChangePageFormat: false,
-            canDebug: false,
-            pdfFileName: widget.title,
-          );
-        },
+                if (_opening)
+                  const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                else
+                  const Icon(Icons.open_in_new_rounded, color: AppColors.slate),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
+}
+
+Future<File> _downloadPdf({
+  required String url,
+  required String fileName,
+  String? cookie,
+}) async {
+  final directory = await getTemporaryDirectory();
+  final folder = Directory('${directory.path}/attachments');
+  if (!await folder.exists()) {
+    await folder.create(recursive: true);
+  }
+  final safeName = fileName
+      .trim()
+      .replaceAll(RegExp(r'[\\/:*?"<>|]+'), '-')
+      .replaceAll(RegExp(r'\s+'), '_');
+  final file = File(
+    '${folder.path}/${safeName.toLowerCase().endsWith('.pdf') ? safeName : '$safeName.pdf'}',
+  );
+  final client = http.Client();
+  try {
+    final request = http.Request('GET', Uri.parse(url));
+    if (cookie != null && cookie.isNotEmpty) {
+      request.headers['cookie'] = cookie;
+    }
+    final response = await client.send(request);
+    if (response.statusCode >= 400) {
+      throw Exception('PDF tidak bisa dibuka');
+    }
+    final sink = file.openWrite();
+    await response.stream.pipe(sink);
+  } finally {
+    client.close();
+  }
+  if (!await file.exists() || await file.length() == 0) {
+    throw Exception('PDF kosong');
+  }
+  return file;
 }
