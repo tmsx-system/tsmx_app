@@ -2352,17 +2352,6 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
       );
       return;
     }
-    if (!isSalesUser &&
-        (_selectedSalesPerson == null ||
-            _selectedSalesPerson!.trim().isEmpty)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Sales Person wajib dipilih'),
-          backgroundColor: Colors.orange,
-        ),
-      );
-      return;
-    }
     if (_customerError != null || _itemError != null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -3300,101 +3289,16 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
                         ),
                       ),
 
-                      const SizedBox(height: 12),
-
-                      DropdownButtonFormField<String>(
-                        initialValue: _seriesOptions.isNotEmpty
-                            ? (_seriesOptions.contains(_selectedSeries)
-                                  ? _selectedSeries
-                                  : _seriesOptions.first)
-                            : null,
-                        decoration: InputDecoration(
-                          labelText: 'Series',
-                          filled: true,
-                          fillColor: AppColors.background,
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(10),
-                            borderSide: BorderSide(
-                              color: AppColors.primary.withValues(alpha: 0.2),
-                            ),
-                          ),
-                        ),
-                        items: _seriesOptions
-                            .map(
-                              (series) => DropdownMenuItem(
-                                value: series,
-                                child: Text(series),
-                              ),
-                            )
-                            .toList(),
-                        onChanged: _seriesOptions.isEmpty
-                            ? null
-                            : (v) => setState(() => _selectedSeries = v),
-                        validator: (value) =>
-                            value == null || value.trim().isEmpty
-                            ? 'Series wajib dipilih'
-                            : null,
-                        hint: _isLoadingSelectors
-                            ? const Text('Loading series...')
-                            : const Text('Pilih series'),
-                      ),
                       if (_seriesError != null) ...[
                         const SizedBox(height: 8),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                _seriesError!,
-                                style: const TextStyle(
-                                  color: Colors.redAccent,
-                                  fontSize: 12,
-                                ),
-                              ),
-                            ),
-                            TextButton.icon(
-                              onPressed: _isLoadingSelectors
-                                  ? null
-                                  : () => _loadSelectors(forceRefresh: true),
-                              icon: const Icon(Icons.refresh_rounded),
-                              label: const Text('Retry'),
-                            ),
-                          ],
-                        ),
-                      ],
-
-                      const SizedBox(height: 12),
-                      ErpItemAutocompleteField(
-                        label: 'Sales Person',
-                        selectedId:
-                            _salesPersonOptions.contains(_selectedSalesPerson)
-                            ? _selectedSalesPerson
-                            : null,
-                        decoration: InputDecoration(
-                          labelText: 'Sales Person',
-                          filled: true,
-                          fillColor: AppColors.background,
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(10),
-                            borderSide: BorderSide(
-                              color: AppColors.primary.withValues(alpha: 0.2),
-                            ),
+                        Text(
+                          _seriesError!,
+                          style: const TextStyle(
+                            color: Colors.redAccent,
+                            fontSize: 12,
                           ),
                         ),
-                        options: _salesPersonOptions
-                            .map(
-                              (salesPerson) => ErpItemOption(
-                                id: salesPerson,
-                                label: salesPerson,
-                              ),
-                            )
-                            .toList(),
-                        onSelected: (value) =>
-                            setState(() => _selectedSalesPerson = value),
-                        validator: (value) =>
-                            value == null || value.trim().isEmpty
-                            ? 'Sales Person wajib dipilih'
-                            : null,
-                      ),
+                      ],
 
                       const SizedBox(height: 12),
 
