@@ -1,14 +1,24 @@
 
 workflows:
   ios-build:
-    name: TMSX - Flutter iOS Build
+    name: TMSX HUB - iOS TestFlight
     max_build_duration: 60
     instance_type: mac_mini_m2
+
+    integrations:
+      app_store_connect: TMSX_ASC
 
     environment:
       flutter: 3.44.0
       xcode: latest
       cocoapods: default
+
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.tmsxhub
+
+      vars:
+        APP_STORE_APPLE_ID: "6790268301"
 
     scripts:
       - name: Check Build Environment
@@ -25,10 +35,48 @@ workflows:
         script: |
           find . -name "Podfile" -execdir pod install \;
 
-      - name: Build iOS
+      - name: Configure iOS Code Signing
         script: |
-          flutter build ios --debug --no-codesign
+          xcode-project use-profiles
+
+      - name: Calculate Build Number
+        script: |
+          set -e
+
+          LOCAL_BUILD_NUMBER=$(sed -nE 's/^version:.*\+([0-9]+).*/\1/p' pubspec.yaml)
+
+          LATEST_BUILD_NUMBER=$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APPLE_ID")
+
+          LOCAL_BUILD_NUMBER=${LOCAL_BUILD_NUMBER:-115}
+          LATEST_BUILD_NUMBER=${LATEST_BUILD_NUMBER:-0}
+
+          if [ "$LATEST_BUILD_NUMBER" -ge "$LOCAL_BUILD_NUMBER" ]; then
+            NEXT_BUILD_NUMBER=$((LATEST_BUILD_NUMBER + 1))
+          else
+            NEXT_BUILD_NUMBER=$LOCAL_BUILD_NUMBER
+          fi
+
+          echo "NEXT_BUILD_NUMBER=$NEXT_BUILD_NUMBER" >> "$CM_ENV"
+
+          echo "Local Build Number: $LOCAL_BUILD_NUMBER"
+          echo "TestFlight Build Number: $LATEST_BUILD_NUMBER"
+          echo "Next Build Number: $NEXT_BUILD_NUMBER"
+
+      - name: Build Signed iOS IPA
+        script: |
+          set -e
+
+          flutter build ipa --release \
+            --build-number="$NEXT_BUILD_NUMBER" \
+            --export-options-plist=/Users/builder/export_options.plist
 
     artifacts:
-      - build/ios/iphoneos/**/*.app
+      - build/ios/ipa/*.ipa
       - /tmp/xcodebuild_logs/*.log
+      - flutter_drive.log
+
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: false
+        submit_to_app_store: false
