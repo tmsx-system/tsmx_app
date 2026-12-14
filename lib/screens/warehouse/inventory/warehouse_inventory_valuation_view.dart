@@ -126,12 +126,6 @@ class _WarehouseInventoryValuationViewState
                       ),
                     ),
                   ],
-                  warehouseSectionGap,
-                  WarehouseSectionHeader(
-                    title: 'Nilai per Item',
-                    subtitle: _rowsSubtitle(visibleRows.length, rows.length),
-                    icon: Icons.list_alt_rounded,
-                  ),
                   const SizedBox(height: 12),
                 ],
               ),
@@ -162,11 +156,6 @@ class _WarehouseInventoryValuationViewState
     );
   }
 
-  String _rowsSubtitle(int visible, int total) {
-    if (visible >= total) return '$total baris stok ditampilkan';
-    return '$visible dari $total baris stok ditampilkan';
-  }
-
   List<InventoryItem> _filteredRows(List<InventoryItem> inventory) {
     final query = _search.text.trim().toLowerCase();
     final rows = inventory.where((row) {
@@ -185,6 +174,12 @@ class _WarehouseInventoryValuationViewState
   }
 
   double _value(InventoryItem row) => row.quantity * row.unitValue;
+
+  String _qtyText(InventoryItem row) {
+    final uom = row.uom.trim();
+    if (uom.isEmpty) return '${row.quantity}';
+    return '${row.quantity} $uom';
+  }
 
   Widget _buildFilterBar(List<String> warehouses) {
     final warehouseLabel = _warehouse ?? 'Semua gudang';
@@ -333,7 +328,7 @@ class _WarehouseInventoryValuationViewState
           const SizedBox(height: 10),
           Row(
             children: [
-              Expanded(child: _smallMetric('Qty', '${row.quantity}')),
+              Expanded(child: _smallMetric('Qty', _qtyText(row))),
               const SizedBox(width: 8),
               Expanded(
                 child: _smallMetric(
