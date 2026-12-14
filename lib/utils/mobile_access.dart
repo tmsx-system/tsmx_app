@@ -52,7 +52,8 @@ class MobileAccess {
   Set<String> get enabledModules {
     Set<String> modules;
     if (MobileRoleRegistry.isFullAccessRole(normalizedRole)) {
-      modules = MobileRoleRegistry.fullAccessModules();
+      modules =
+          permissionModules ?? MobileRoleRegistry.fullAccessModules();
     } else if (permissionModules != null) {
       modules = {...permissionModules!, MobileModule.dashboard};
     } else {

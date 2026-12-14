@@ -1253,6 +1253,33 @@ class AppState with ChangeNotifier {
         : null;
   }
 
+  Map<String, String> _hubFeatureConfigFields() {
+    final features = _hubEnabledFeatures;
+    if (features == null) {
+      return const {'hubFeaturesMode': 'open', 'hubFeatures': ''};
+    }
+    return {
+      'hubFeaturesMode': 'enforced',
+      'hubFeatures': features.join(','),
+    };
+  }
+
+  Future<void> _refreshSavedHubFeatures() async {
+    final code = _selectedSiteCode.trim();
+    if (code.isEmpty || _isSampleMode) return;
+    final previousError = _lastAuthError;
+    try {
+      final resolved = await _resolveRegisteredSite(code);
+      if (resolved == null || !resolved.featuresEnforced) return;
+      _applyHubFeatures(enforced: true, features: resolved.features);
+      await _saveFrappeConfigPatch(_hubFeatureConfigFields());
+    } catch (_) {
+      // Keep the last saved feature lock when the registry cannot be reached.
+    } finally {
+      _lastAuthError = previousError;
+    }
+  }
+
   String _normalizeBaseUrl(String value) {
     final trimmed = value.trim().replaceFirst(RegExp(r'/+$'), '');
     if (trimmed.isEmpty) return '';
@@ -1322,6 +1349,7 @@ class AppState with ChangeNotifier {
       await _clearSummaryCache();
     }
     _frappeService.baseUrl = baseUrl;
+    final sameSite = _selectedSiteCode == resolved.code;
     _selectedSiteCode = resolved.code;
     _selectedSiteName = _publicSiteName(
       baseUrl: baseUrl,
@@ -1329,16 +1357,16 @@ class AppState with ChangeNotifier {
           ? displayName!.trim()
           : resolved.name,
     );
-    _applyHubFeatures(
-      enforced: resolved.featuresEnforced,
-      features: resolved.features,
-    );
+    if (resolved.featuresEnforced) {
+      _applyHubFeatures(enforced: true, features: resolved.features);
+    } else if (!(sameSite && _hubEnabledFeatures != null)) {
+      _applyHubFeatures(enforced: false, features: const {});
+    }
     await _saveFrappeConfigPatch({
       'baseUrl': baseUrl,
       'siteCode': _selectedSiteCode,
       'siteName': _selectedSiteName,
-      'hubFeaturesMode': resolved.featuresEnforced ? 'enforced' : 'open',
-      'hubFeatures': resolved.features.join(','),
+      ..._hubFeatureConfigFields(),
     });
     _lastAuthError = null;
     notifyListeners();
@@ -1479,6 +1507,7 @@ class AppState with ChangeNotifier {
       _isAuthenticated = true;
       _currentUser = cfg['username'];
       await _setSkipAutoLogin(false);
+      await _refreshSavedHubFeatures();
       await syncCurrentUserRoleFromFrappe();
       _startNotificationPolling();
       unawaited(prefetchInitialData());
@@ -1604,6 +1633,10 @@ class AppState with ChangeNotifier {
             'username': cfg['username']!,
           if (_rememberDevice && (cfg['password'] ?? '').isNotEmpty)
             'password': cfg['password']!,
+          if ((cfg['hubFeaturesMode'] ?? '').trim().isNotEmpty)
+            'hubFeaturesMode': cfg['hubFeaturesMode']!,
+          if (cfg.containsKey('hubFeatures'))
+            'hubFeatures': cfg['hubFeatures'] ?? '',
         };
         if (next.isEmpty) {
           await sp.remove(_prefsFrappeConfigKey);
@@ -12038,6 +12071,7 @@ class AppState with ChangeNotifier {
             : _selectedSiteName,
       ),
       if (shouldSavePassword) 'password': passwordToSave,
+      ..._hubFeatureConfigFields(),
     };
     await sp.setString(_prefsFrappeConfigKey, jsonEncode(cfg));
     await _saveFrappeSiteHistory(
