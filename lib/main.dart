@@ -41,13 +41,15 @@ import 'state/warehouse/warehouse_dead_stock_state.dart';
 import 'state/warehouse/warehouse_stock_state.dart';
 import 'state/warehouse/warehouse_valuation_state.dart';
 import 'services/erp_services.dart';
+import 'services/fcm_push_service.dart';
 import 'services/native_notification_service.dart';
 import 'screens/auth/loading_screen.dart';
 import 'theme/app_colors.dart';
 import 'utils/app_navigator.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await FcmPushService.instance.start();
   _installGlobalErrorHandlers();
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   SystemChrome.setSystemUIOverlayStyle(

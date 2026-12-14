@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "127643839206",
+    "project_id": "tmsx-hub",
+    "storage_bucket": "tmsx-hub.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:127643839206:android:447730b06ed9879880a927",
+        "android_client_info": {
+          "package_name": "com.tmsxhub"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC-ErZjXcIcBar7ERPIP1_YWxFH3qaKmEk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
