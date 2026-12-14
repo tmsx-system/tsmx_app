@@ -812,6 +812,7 @@ class WarehouseStockState extends AppStateProxyNotifier {
           'projected_qty',
           'valuation_rate',
           'stock_value',
+          'stock_uom',
         ],
         filters: filters,
         limit: limit,
@@ -892,7 +893,13 @@ class WarehouseStockState extends AppStateProxyNotifier {
 
     final rows = await _fetchResourceWithFieldFallback(
       doctype: 'Item',
-      fields: const ['name', 'item_code', 'item_name', 'item_group'],
+      fields: const [
+        'name',
+        'item_code',
+        'item_name',
+        'item_group',
+        'stock_uom',
+      ],
       filters: filters.isEmpty ? null : filters,
       limit: _listLimit,
       orderBy: 'name asc',
@@ -910,6 +917,7 @@ class WarehouseStockState extends AppStateProxyNotifier {
           _itemCodeFromMetaRow(row): _WarehouseItemMeta(
             itemName: row['item_name']?.toString(),
             itemGroup: row['item_group']?.toString(),
+            stockUom: row['stock_uom']?.toString(),
             reorderLevel: NumParse.asInt(row['reorder_level']),
           ),
     };
@@ -2019,6 +2027,7 @@ class WarehouseStockState extends AppStateProxyNotifier {
         result[code] = _WarehouseItemMeta(
           itemName: row['item_name']?.toString(),
           itemGroup: row['item_group']?.toString(),
+          stockUom: row['stock_uom']?.toString(),
           reorderLevel: NumParse.asInt(row['reorder_level']),
         );
       }
@@ -2030,9 +2039,10 @@ class WarehouseStockState extends AppStateProxyNotifier {
     List<String> batch,
   ) async {
     const baseFields = ['name', 'item_code', 'item_name', 'item_group'];
-    const extendedFields = [...baseFields, 'reorder_level'];
+    const withUomFields = [...baseFields, 'stock_uom'];
+    const extendedFields = [...withUomFields, 'reorder_level'];
 
-    for (final fieldSet in const [extendedFields, baseFields]) {
+    for (final fieldSet in const [extendedFields, withUomFields, baseFields]) {
       for (final keyField in const ['item_code', 'name']) {
         try {
           return await _fetchResourceWithFieldFallback(
@@ -2284,20 +2294,24 @@ class WarehouseStockState extends AppStateProxyNotifier {
 class _WarehouseItemMeta {
   final String? itemName;
   final String? itemGroup;
+  final String? stockUom;
   final int reorderLevel;
 
   const _WarehouseItemMeta({
     this.itemName,
     this.itemGroup,
+    this.stockUom,
     required this.reorderLevel,
   });
 
   InventoryItem applyTo(InventoryItem item) {
+    final uom = stockUom?.trim() ?? '';
     return item.copyWith(
       name: itemName?.trim().isNotEmpty == true ? itemName!.trim() : item.name,
       category: itemGroup?.trim().isNotEmpty == true
           ? itemGroup!.trim()
           : item.category,
+      uom: uom.isNotEmpty ? uom : item.uom,
       minStockThreshold: reorderLevel > 0
           ? reorderLevel
           : item.minStockThreshold,

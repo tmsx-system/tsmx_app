@@ -812,16 +812,30 @@ class _StockTabState extends State<StockTab>
                   ],
                 ),
               ),
-              Text(
-                '${item.quantity}',
-                style: TextStyle(
-                  fontFamily: 'HankenGrotesk',
-                  fontSize: 20,
-                  fontWeight: FontWeight.w900,
-                  color: item.status == StockStatus.urgent
-                      ? Colors.red
-                      : AppColors.navy,
-                ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    '${item.quantity}',
+                    style: TextStyle(
+                      fontFamily: 'HankenGrotesk',
+                      fontSize: 20,
+                      fontWeight: FontWeight.w900,
+                      color: item.status == StockStatus.urgent
+                          ? Colors.red
+                          : AppColors.navy,
+                    ),
+                  ),
+                  if (item.uom.trim().isNotEmpty)
+                    Text(
+                      item.uom.trim(),
+                      style: const TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.slate,
+                      ),
+                    ),
+                ],
               ),
             ],
           ),

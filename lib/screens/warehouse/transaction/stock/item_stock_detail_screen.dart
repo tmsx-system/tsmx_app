@@ -216,7 +216,9 @@ class _ItemStockDetailScreenState extends State<ItemStockDetailScreen> {
                 style: TextStyle(fontSize: 12, color: AppColors.slate),
               ),
               Text(
-                '${widget.item.quantity} units',
+                widget.item.uom.trim().isEmpty
+                    ? '${widget.item.quantity}'
+                    : '${widget.item.quantity} ${widget.item.uom.trim()}',
                 style: const TextStyle(
                   fontSize: 14,
                   fontWeight: FontWeight.w900,

@@ -11,6 +11,7 @@ class InventoryItem {
   final int quantity;
   final int minStockThreshold;
   final double unitValue;
+  final String uom;
   final StockStatus status;
 
   InventoryItem({
@@ -21,6 +22,7 @@ class InventoryItem {
     required this.minStockThreshold,
     this.category,
     this.unitValue = 0,
+    this.uom = '',
     required this.status,
   });
 
@@ -32,6 +34,7 @@ class InventoryItem {
     int? minStockThreshold,
     String? category,
     double? unitValue,
+    String? uom,
     StockStatus? status,
   }) {
     return InventoryItem(
@@ -42,6 +45,7 @@ class InventoryItem {
       minStockThreshold: minStockThreshold ?? this.minStockThreshold,
       category: category ?? this.category,
       unitValue: unitValue ?? this.unitValue,
+      uom: uom ?? this.uom,
       status: status ?? this.status,
     );
   }
@@ -104,6 +108,9 @@ class InventoryItem {
         json['item_group']?.toString() ??
         json['category']?.toString() ??
         json['group']?.toString();
+    final uom = json['stock_uom']?.toString().trim().isNotEmpty == true
+        ? json['stock_uom'].toString().trim()
+        : json['uom']?.toString().trim() ?? '';
 
     return InventoryItem(
       sku: sku,
@@ -113,6 +120,7 @@ class InventoryItem {
       minStockThreshold: minThreshold,
       category: category,
       unitValue: unitValue,
+      uom: uom,
       status: status,
     );
   }
