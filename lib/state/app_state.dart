@@ -44,7 +44,6 @@ import '../services/erp_services.dart';
 import '../services/frappe_service.dart';
 import '../services/local_app_database.dart';
 import '../services/mobile_site_registry_service.dart';
-import '../services/fcm_push_service.dart';
 import '../services/native_notification_service.dart';
 import '../services/employee_checkin_location_service.dart';
 import '../utils/erp_doc_utils.dart';
@@ -1510,7 +1509,6 @@ class AppState with ChangeNotifier {
       await _setSkipAutoLogin(false);
       await _refreshSavedHubFeatures();
       await syncCurrentUserRoleFromFrappe();
-      unawaited(FcmPushService.instance.registerCurrentToken(_frappeService));
       _startNotificationPolling();
       unawaited(prefetchInitialData());
       notifyListeners();
@@ -1875,7 +1873,6 @@ class AppState with ChangeNotifier {
       _currentUser = username;
       await _setSkipAutoLogin(false);
       await syncCurrentUserRoleFromFrappe();
-      unawaited(FcmPushService.instance.registerCurrentToken(_frappeService));
       _startNotificationPolling();
       unawaited(prefetchInitialData());
       notifyListeners();
@@ -2142,7 +2139,6 @@ class AppState with ChangeNotifier {
   }
 
   Future<void> logout() async {
-    await FcmPushService.instance.unregister(_frappeService);
     _stopNotificationPolling();
     _activeSalesVisit = null;
     _activeSpgVisit = null;
