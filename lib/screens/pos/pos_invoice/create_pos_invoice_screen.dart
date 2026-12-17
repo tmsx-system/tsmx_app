@@ -932,6 +932,20 @@ class _CreatePosInvoiceScreenState extends State<CreatePosInvoiceScreen> {
         matchingCostCenter ??= defaultCostCenter;
       }
 
+      String defaultWarehouse = '';
+      for (final field in const [
+        'warehouse',
+        'default_warehouse',
+        'custom_warehouse',
+        'custom_default_warehouse',
+      ]) {
+        final value = customer[field]?.toString().trim() ?? '';
+        if (value.isNotEmpty) {
+          defaultWarehouse = value;
+          break;
+        }
+      }
+
       for (final row in _salesTeamRows) {
         row.dispose();
       }
@@ -949,6 +963,12 @@ class _CreatePosInvoiceScreenState extends State<CreatePosInvoiceScreen> {
               ),
               ..._costCenters,
             ];
+          }
+        }
+        if (defaultWarehouse.isNotEmpty) {
+          _warehouse = defaultWarehouse;
+          if (!_warehouses.contains(defaultWarehouse)) {
+            _warehouses = [defaultWarehouse, ..._warehouses];
           }
         }
       });
