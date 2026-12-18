@@ -5,6 +5,8 @@ class DeliveryReturnSummary {
   final String customer;
   final String workflowState;
   final int docstatus;
+  final String deliveryNote;
+  final String documentStatus;
 
   const DeliveryReturnSummary({
     required this.id,
@@ -13,6 +15,8 @@ class DeliveryReturnSummary {
     this.customer = '',
     this.workflowState = '',
     this.docstatus = 0,
+    this.deliveryNote = '',
+    this.documentStatus = '',
   });
 
   factory DeliveryReturnSummary.fromJson(Map<String, dynamic> json) {
@@ -26,6 +30,24 @@ class DeliveryReturnSummary {
           json['status']?.toString() ??
           '',
       docstatus: int.tryParse(json['docstatus']?.toString() ?? '') ?? 0,
+      deliveryNote: json['delivery_note_link']?.toString() ?? '',
+      documentStatus: json['custom_status_dokumen']?.toString().trim() ?? '',
+    );
+  }
+
+  DeliveryReturnSummary copyWith({
+    String? deliveryNote,
+    String? documentStatus,
+  }) {
+    return DeliveryReturnSummary(
+      id: id,
+      postingDate: postingDate,
+      company: company,
+      customer: customer,
+      workflowState: workflowState,
+      docstatus: docstatus,
+      deliveryNote: deliveryNote ?? this.deliveryNote,
+      documentStatus: documentStatus ?? this.documentStatus,
     );
   }
 

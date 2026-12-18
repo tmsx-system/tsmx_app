@@ -5,7 +5,7 @@ import '../../models/delivery_note.dart';
 import '../../state/logistics/logistics_overview_state.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/erp_format.dart';
-import 'logistics_operations_tab.dart';
+import 'logistics_delivery_tab.dart';
 import 'logistics_widgets.dart';
 
 class LogisticsOverviewTab extends StatelessWidget {

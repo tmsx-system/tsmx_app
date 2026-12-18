@@ -46,6 +46,7 @@ class DeliveryNote {
   final double value;
   final DeliveryNoteStatusKey statusKey;
   final String statusText;
+  final String documentStatus;
   final int docStatus;
   final String date;
   final int itemsCount;
@@ -57,6 +58,7 @@ class DeliveryNote {
     required this.value,
     required this.statusKey,
     required this.statusText,
+    this.documentStatus = '',
     this.docStatus = 0,
     required this.date,
     required this.itemsCount,
@@ -93,6 +95,7 @@ class DeliveryNote {
       ),
       statusKey: parseDeliveryNoteStatus(statusText, docstatus: docstatus),
       statusText: statusText,
+      documentStatus: _documentStatus(json),
       docStatus: docstatus,
       date:
           json['posting_date']?.toString() ??
@@ -109,6 +112,7 @@ class DeliveryNote {
     double? value,
     DeliveryNoteStatusKey? statusKey,
     String? statusText,
+    String? documentStatus,
     int? docStatus,
     String? date,
     int? itemsCount,
@@ -120,10 +124,29 @@ class DeliveryNote {
       value: value ?? this.value,
       statusKey: statusKey ?? this.statusKey,
       statusText: statusText ?? this.statusText,
+      documentStatus: documentStatus ?? this.documentStatus,
       docStatus: docStatus ?? this.docStatus,
       date: date ?? this.date,
       itemsCount: itemsCount ?? this.itemsCount,
       items: items ?? this.items,
     );
   }
+}
+
+String _documentStatus(Map<String, dynamic> json) {
+  for (final key in const [
+    'document_status',
+    'status_dokumen',
+    'custom_status_dokumen',
+  ]) {
+    final value = json[key]?.toString().trim() ?? '';
+    if (value.isNotEmpty) return value;
+  }
+  for (final entry in json.entries) {
+    final key = entry.key.toString().toLowerCase();
+    if (!key.contains('status') || !key.contains('dokumen')) continue;
+    final value = entry.value?.toString().trim() ?? '';
+    if (value.isNotEmpty) return value;
+  }
+  return '';
 }

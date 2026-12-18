@@ -6,21 +6,44 @@ mixin LogisticsDeliveryNoteQueryMixin on AppStateProxyNotifier {
   static const int documentPageSize = 50;
   static const int pageSize = 500;
 
+  Future<({String fieldname, List<String> options})?>
+  resolveDocumentStatusField() async {
+    final rows = await fetchDoctypeFields('Delivery Note');
+    for (final row in rows) {
+      final label = row['label']?.toString().trim().toLowerCase() ?? '';
+      if (label != 'status dokumen') continue;
+      final fieldname = row['fieldname']?.toString().trim() ?? '';
+      if (fieldname.isEmpty) continue;
+      final options = (row['options']?.toString() ?? '')
+          .split('\n')
+          .map((option) => option.trim())
+          .where((option) => option.isNotEmpty)
+          .toList();
+      return (fieldname: fieldname, options: options);
+    }
+    return null;
+  }
+
   Future<List<DeliveryNote>> fetchDeliveryNotePage({
     required int limitStart,
     String search = '',
     String? status,
+    String? documentStatusField,
+    String? documentStatus,
+    String? company,
   }) async {
     final filters = <List<dynamic>>[
       ..._sellingPeriodFilters('posting_date'),
-      ..._companyScopeFilters(appState.sellingCompanyFilter),
+      ..._companyScopeFilters(company ?? appState.sellingCompanyFilter),
       ...?_selectedParentSalesPersonFilter(),
       ...?_statusFilters(status),
+      ...?_documentStatusFilters(documentStatusField, documentStatus),
       ...?await _salesPersonScopeFilter(),
     ];
+    final documentField = documentStatusField?.trim() ?? '';
     final rows = await _fetchResourceWithFieldFallback(
       doctype: 'Delivery Note',
-      fields: const [
+      fields: [
         'name',
         'owner',
         'customer',
@@ -32,6 +55,7 @@ mixin LogisticsDeliveryNoteQueryMixin on AppStateProxyNotifier {
         'net_total',
         'grand_total',
         'total_qty',
+        if (documentField.isNotEmpty) documentField,
       ],
       limit: documentPageSize,
       limitStart: limitStart,
@@ -43,7 +67,12 @@ mixin LogisticsDeliveryNoteQueryMixin on AppStateProxyNotifier {
         'customer_name',
       ]),
     );
-    return rows.map(DeliveryNote.fromJson).toList();
+    return rows.map((row) {
+      if (documentField.isEmpty) return DeliveryNote.fromJson(row);
+      final mapped = Map<String, dynamic>.from(row);
+      mapped['document_status'] = row[documentField];
+      return DeliveryNote.fromJson(mapped);
+    }).toList();
   }
 
   Future<DeliveryNote> fetchDeliveryNoteDetail(String id) async {
@@ -180,6 +209,15 @@ mixin LogisticsDeliveryNoteQueryMixin on AppStateProxyNotifier {
     }
     return [
       ['Sales Team', 'sales_person', '=', normalized],
+    ];
+  }
+
+  List<List<dynamic>>? _documentStatusFilters(String? field, String? status) {
+    final fieldname = field?.trim() ?? '';
+    final value = status?.trim() ?? '';
+    if (fieldname.isEmpty || value.isEmpty) return null;
+    return [
+      [fieldname, '=', value],
     ];
   }
 

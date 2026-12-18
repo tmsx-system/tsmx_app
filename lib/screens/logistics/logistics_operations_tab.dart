@@ -4,7 +4,6 @@ import 'package:provider/provider.dart';
 import '../../state/logistics/logistics_overview_state.dart';
 import '../../theme/app_colors.dart';
 import 'delivery_trip_detail_screen.dart';
-import 'logistics_delivery_tab.dart';
 import 'logistics_doctype_list_panel.dart';
 import 'logistics_widgets.dart';
 
@@ -17,7 +16,6 @@ class LogisticsOperationsTab extends StatefulWidget {
 
 class _LogisticsOperationsTabState extends State<LogisticsOperationsTab> {
   bool _loading = true;
-  bool _deliveryNote = false;
   bool _deliveryTrip = false;
   bool _driver = false;
   bool _vehicle = false;
@@ -31,8 +29,6 @@ class _LogisticsOperationsTabState extends State<LogisticsOperationsTab> {
   Future<void> _loadPermissions() async {
     final state = context.read<LogisticsOverviewState>();
     final results = await Future.wait([
-      state.canReadDoctype('Delivery Note'),
-      state.canCreateDoctype('Delivery Note'),
       state.canReadDoctype('Delivery Trip'),
       state.canCreateDoctype('Delivery Trip'),
       state.canReadDoctype('Driver'),
@@ -42,10 +38,9 @@ class _LogisticsOperationsTabState extends State<LogisticsOperationsTab> {
     ]);
     if (!mounted) return;
     setState(() {
-      _deliveryNote = results[0] || results[1];
-      _deliveryTrip = results[2] || results[3];
-      _driver = results[4] || results[5];
-      _vehicle = results[6] || results[7];
+      _deliveryTrip = results[0] || results[1];
+      _driver = results[2] || results[3];
+      _vehicle = results[4] || results[5];
       _loading = false;
     });
   }
@@ -53,17 +48,6 @@ class _LogisticsOperationsTabState extends State<LogisticsOperationsTab> {
   @override
   Widget build(BuildContext context) {
     final actions = <_LogisticsDoctypeAction>[
-      if (_deliveryNote)
-        _LogisticsDoctypeAction(
-          icon: Icons.assignment_turned_in_outlined,
-          title: 'Delivery Note',
-          subtitle: 'Pengiriman customer ERPNext',
-          color: logisticsGreen,
-          onTap: () => Navigator.push(
-            context,
-            MaterialPageRoute(builder: (_) => const DeliveryNoteListScreen()),
-          ),
-        ),
       if (_deliveryTrip)
         _LogisticsDoctypeAction(
           icon: Icons.route_outlined,
@@ -226,29 +210,6 @@ class _LogisticsOperationsTabState extends State<LogisticsOperationsTab> {
             ),
           ),
       ],
-    );
-  }
-}
-
-class DeliveryNoteListScreen extends StatelessWidget {
-  const DeliveryNoteListScreen({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppColors.background,
-      appBar: AppBar(
-        backgroundColor: AppColors.white,
-        surfaceTintColor: Colors.transparent,
-        title: const Text(
-          'Delivery Note',
-          style: TextStyle(
-            color: AppColors.primary,
-            fontWeight: FontWeight.w900,
-          ),
-        ),
-      ),
-      body: const LogisticsDeliveryTab(),
     );
   }
 }

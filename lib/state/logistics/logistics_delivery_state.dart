@@ -18,6 +18,23 @@ class LogisticsDeliveryState extends AppStateProxyNotifier
   String? _deliveryNotesError;
   String _deliveryNoteSearch = '';
   String? _deliveryNoteStatus;
+  static const _documentStatusFieldName = 'custom_status_dokumen';
+  static const _defaultDocumentStatusOptions = [
+    'Pending SPG',
+    'Faktur Hilang',
+    'Pending Driver',
+    'Dokumen Tidak Lengkap',
+    'Selisih Harga',
+    'Surat Jalan Hanya Sementara',
+    'Kurang RN',
+    'RN Tidak Sesuai / Salah',
+    'Selesai',
+  ];
+  String _companyFilter = '';
+  bool _companyInitialized = false;
+  String _documentStatusFilter = '';
+  String _documentStatusField = _documentStatusFieldName;
+  List<String> _documentStatusOptions = _defaultDocumentStatusOptions;
   int _deliveryNoteQueryVersion = 0;
   Future<void>? _deliveryNotesFetchInFlight;
 
@@ -41,6 +58,10 @@ class LogisticsDeliveryState extends AppStateProxyNotifier
   bool get isMoreDeliveryNotesLoading => _isMoreDeliveryNotesLoading;
   bool get hasMoreDeliveryNotes => _hasMoreDeliveryNotes;
   String? get deliveryNotesError => _deliveryNotesError;
+  String get documentStatusFilter => _documentStatusFilter;
+  String get companyFilter => _companyFilter;
+  List<String> get companies => appState.sellingCompanies;
+  List<String> get documentStatusOptions => _documentStatusOptions;
   FrappeService get frappeService => appState.frappeService;
 
   @override
@@ -66,6 +87,11 @@ class LogisticsDeliveryState extends AppStateProxyNotifier
     _isMoreDeliveryNotesLoading = false;
     _hasMoreDeliveryNotes = true;
     _deliveryNotesError = null;
+    _documentStatusField = _documentStatusFieldName;
+    _documentStatusOptions = _defaultDocumentStatusOptions;
+    _documentStatusFilter = '';
+    _companyFilter = '';
+    _companyInitialized = false;
     _deliveryNoteQueryVersion++;
     _deliveryNotesFetchInFlight = null;
   }
@@ -98,6 +124,9 @@ class LogisticsDeliveryState extends AppStateProxyNotifier
         limitStart: _deliveryNotes.length,
         search: _deliveryNoteSearch,
         status: _deliveryNoteStatus,
+        documentStatusField: _documentStatusField,
+        documentStatus: _documentStatusFilter,
+        company: _companyFilter,
       );
       if (version != _deliveryNoteQueryVersion) return;
       final ids = _deliveryNotes.map((note) => note.id).toSet();
@@ -128,6 +157,23 @@ class LogisticsDeliveryState extends AppStateProxyNotifier
     }
     _deliveryNoteSearch = nextSearch;
     _deliveryNoteStatus = nextStatus;
+    _deliveryNotesFetchInFlight = null;
+    await refreshDeliveryNotes();
+  }
+
+  Future<void> setCompanyFilter(String value) async {
+    final next = value.trim();
+    _companyInitialized = true;
+    if (_companyFilter == next) return;
+    _companyFilter = next;
+    _deliveryNotesFetchInFlight = null;
+    await refreshDeliveryNotes();
+  }
+
+  Future<void> setDocumentStatusFilter(String value) async {
+    final next = value.trim();
+    if (_documentStatusFilter == next) return;
+    _documentStatusFilter = next;
     _deliveryNotesFetchInFlight = null;
     await refreshDeliveryNotes();
   }
@@ -182,10 +228,15 @@ class LogisticsDeliveryState extends AppStateProxyNotifier
 
     try {
       await appState.frappeService.ensureLoggedIn();
+      await _ensureCompanyFilter();
+      await _ensureDocumentStatusField();
       final docs = await fetchDeliveryNotePage(
         limitStart: 0,
         search: _deliveryNoteSearch,
         status: _deliveryNoteStatus,
+        documentStatusField: _documentStatusField,
+        documentStatus: _documentStatusFilter,
+        company: _companyFilter,
       );
       if (version != _deliveryNoteQueryVersion) return;
       _deliveryNotes = docs;
@@ -201,6 +252,32 @@ class LogisticsDeliveryState extends AppStateProxyNotifier
         _isDeliveryNotesLoading = false;
         notifyListeners();
       }
+    }
+  }
+
+  Future<void> _ensureCompanyFilter() async {
+    if (appState.sellingCompanies.isEmpty) {
+      await appState.loadSellingFilterOptions();
+    }
+    if (_companyInitialized) return;
+    _companyInitialized = true;
+    final preferred = appState.preferredCompany(appState.sellingCompanies);
+    if ((preferred ?? '').trim().isNotEmpty) {
+      _companyFilter = preferred!.trim();
+    }
+  }
+
+  Future<void> _ensureDocumentStatusField() async {
+    _documentStatusField = _documentStatusFieldName;
+    if (_documentStatusOptions.isNotEmpty) return;
+    try {
+      final resolved = await resolveDocumentStatusField();
+      final options = resolved?.options ?? const <String>[];
+      _documentStatusOptions = options.isEmpty
+          ? _defaultDocumentStatusOptions
+          : options;
+    } catch (_) {
+      _documentStatusOptions = _defaultDocumentStatusOptions;
     }
   }
 

@@ -100,10 +100,12 @@ class DeliveryReturnState extends AppStateProxyNotifier {
       ]);
     }
 
+    final meta = await resolveMeta();
+    final linkField = meta.deliveryNoteField.trim();
     Future<List<DeliveryReturnSummary>> load(List<List<dynamic>>? useFilters) async {
       final rows = await frappeService.fetchResource(
         doctype,
-        fields: const [
+        fields: [
           'name',
           'posting_date',
           'company',
@@ -111,56 +113,111 @@ class DeliveryReturnState extends AppStateProxyNotifier {
           'workflow_state',
           'modified',
           'docstatus',
+          if (linkField.isNotEmpty) linkField,
         ],
         filters: useFilters == null || useFilters.isEmpty ? null : useFilters,
         orderBy: 'modified desc',
         limit: limit,
       );
       return rows
-          .map(DeliveryReturnSummary.fromJson)
+          .map((row) => _summaryWithDeliveryNote(row, linkField))
           .where((row) => row.id.isNotEmpty)
           .toList(growable: false);
     }
 
     try {
-      return await load(filters);
+      return await _attachDocumentStatuses(await load(filters));
     } catch (_) {
       try {
-        return await load(
-          filters
-              .where((f) => f.isNotEmpty && f.first != 'workflow_state')
-              .toList(),
+        return await _attachDocumentStatuses(
+          await load(
+            filters
+                .where((f) => f.isNotEmpty && f.first != 'workflow_state')
+                .toList(),
+          ),
         );
       } catch (_) {
-        return await _loadDeliveryReturnsWithCoreFields(
-          filters
-              .where((f) => f.isNotEmpty && f.first != 'workflow_state')
-              .toList(),
-          limit: limit,
+        return await _attachDocumentStatuses(
+          await _loadDeliveryReturnsWithCoreFields(
+            filters
+                .where((f) => f.isNotEmpty && f.first != 'workflow_state')
+                .toList(),
+            limit: limit,
+            deliveryNoteField: linkField,
+          ),
         );
       }
+    }
+  }
+
+  DeliveryReturnSummary _summaryWithDeliveryNote(
+    Map<String, dynamic> row,
+    String linkField,
+  ) {
+    final mapped = Map<String, dynamic>.from(row);
+    if (linkField.isNotEmpty) {
+      mapped['delivery_note_link'] = row[linkField];
+    }
+    return DeliveryReturnSummary.fromJson(mapped);
+  }
+
+  Future<List<DeliveryReturnSummary>> _attachDocumentStatuses(
+    List<DeliveryReturnSummary> rows,
+  ) async {
+    final names = rows
+        .map((row) => row.deliveryNote.trim())
+        .where((name) => name.isNotEmpty)
+        .toSet()
+        .toList();
+    if (names.isEmpty) return rows;
+    try {
+      final notes = await frappeService.fetchResource(
+        'Delivery Note',
+        fields: const ['name', 'custom_status_dokumen'],
+        filters: [
+          ['name', 'in', names],
+        ],
+        limit: names.length,
+      );
+      final statusByName = <String, String>{
+        for (final note in notes)
+          if ((note['name']?.toString().trim() ?? '').isNotEmpty)
+            note['name'].toString().trim():
+                note['custom_status_dokumen']?.toString().trim() ?? '',
+      };
+      return [
+        for (final row in rows)
+          row.copyWith(
+            documentStatus: statusByName[row.deliveryNote.trim()] ?? '',
+          ),
+      ];
+    } catch (_) {
+      return rows;
     }
   }
 
   Future<List<DeliveryReturnSummary>> _loadDeliveryReturnsWithCoreFields(
     List<List<dynamic>> filters, {
     required int limit,
+    String deliveryNoteField = '',
   }) async {
+    final linkField = deliveryNoteField.trim();
     final rows = await frappeService.fetchResource(
       doctype,
-      fields: const [
+      fields: [
         'name',
         'posting_date',
         'company',
         'customer',
         'docstatus',
+        if (linkField.isNotEmpty) linkField,
       ],
       filters: filters.isEmpty ? null : filters,
       orderBy: 'modified desc',
       limit: limit,
     );
     return rows
-        .map(DeliveryReturnSummary.fromJson)
+        .map((row) => _summaryWithDeliveryNote(row, linkField))
         .where((row) => row.id.isNotEmpty)
         .toList(growable: false);
   }
@@ -668,6 +725,7 @@ class DeliveryReturnState extends AppStateProxyNotifier {
           'company',
           'docstatus',
           'is_return',
+          'custom_status_dokumen',
         ],
       },
     );

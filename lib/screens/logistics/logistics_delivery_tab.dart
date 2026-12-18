@@ -12,6 +12,7 @@ import '../../theme/app_colors.dart';
 import '../../utils/erp_doc_utils.dart';
 import '../../utils/erp_format.dart';
 import '../../widgets/erp/erp_empty_state.dart';
+import '../../widgets/erp/erp_item_autocomplete_field.dart';
 import '../../utils/erp_error_message.dart';
 import 'logistics_widgets.dart';
 
@@ -250,12 +251,6 @@ class _LogisticsDeliveryTabState extends State<LogisticsDeliveryTab> {
               padding: logisticsPagePaddingOf(context).copyWith(bottom: 0),
               sliver: SliverList.list(
                 children: [
-                  LogisticsSectionHeader(
-                    title: 'Delivery Monitoring',
-                    subtitle: '$outstanding outstanding delivery perlu dicek',
-                    icon: Icons.assignment_turned_in_rounded,
-                  ),
-                  const SizedBox(height: 14),
                   LogisticsMetricGrid(
                     footer: '${allRows.length} dokumen pengiriman dimuat',
                     items: [
@@ -293,6 +288,44 @@ class _LogisticsDeliveryTabState extends State<LogisticsDeliveryTab> {
                     hintText: 'Cari Delivery Note atau customer',
                   ),
                   const SizedBox(height: 10),
+                  ErpSearchableFilterField(
+                    label: 'Company',
+                    selectedId: appState.companyFilter.trim().isEmpty
+                        ? null
+                        : appState.companyFilter,
+                    allLabel: 'Semua company',
+                    decoration: _trackingFilterDecoration(
+                      'Company',
+                      Icons.business_rounded,
+                    ),
+                    options: [
+                      for (final company in appState.companies)
+                        ErpItemOption(id: company, label: company),
+                    ],
+                    onSelected: (value) => context
+                        .read<LogisticsDeliveryState>()
+                        .setCompanyFilter(value ?? ''),
+                  ),
+                  const SizedBox(height: 10),
+                  ErpSearchableFilterField(
+                    label: 'Status Dokumen',
+                    selectedId: appState.documentStatusFilter.trim().isEmpty
+                        ? null
+                        : appState.documentStatusFilter,
+                    allLabel: 'Semua status dokumen',
+                    decoration: _trackingFilterDecoration(
+                      'Status Dokumen',
+                      Icons.fact_check_outlined,
+                    ),
+                    options: [
+                      for (final status in appState.documentStatusOptions)
+                        ErpItemOption(id: status, label: status),
+                    ],
+                    onSelected: (value) => context
+                        .read<LogisticsDeliveryState>()
+                        .setDocumentStatusFilter(value ?? ''),
+                  ),
+                  const SizedBox(height: 10),
                   _DeliveryScopeSelector(
                     selected: _scope,
                     onChanged: (scope) => setState(() => _scope = scope),
@@ -317,12 +350,6 @@ class _LogisticsDeliveryTabState extends State<LogisticsDeliveryTab> {
                       color: AppColors.danger,
                     ),
                   ],
-                  logisticsSectionGap,
-                  LogisticsSectionHeader(
-                    title: 'Delivery Notes Mobile',
-                    subtitle: '${rows.length} dokumen ditampilkan',
-                    icon: Icons.description_outlined,
-                  ),
                   const SizedBox(height: 12),
                 ],
               ),
@@ -441,6 +468,11 @@ class _LogisticsDeliveryTabState extends State<LogisticsDeliveryTab> {
                             label: row.statusText,
                             color: statusColor,
                           ),
+                          if (row.documentStatus.trim().isNotEmpty)
+                            LogisticsStatusChip(
+                              label: 'Dokumen: ${row.documentStatus.trim()}',
+                              color: AppColors.primary,
+                            ),
                           _ProofStatusChip(deliveryNoteId: row.id),
                         ],
                       ),
@@ -639,8 +671,10 @@ class _LogisticsDeliveryDetailScreenState
                       const SizedBox(width: 8),
                       Expanded(
                         child: _DetailMetricPill(
-                          label: 'Status',
-                          value: row.statusText,
+                          label: 'Status Dokumen',
+                          value: row.documentStatus.trim().isEmpty
+                              ? '-'
+                              : row.documentStatus.trim(),
                         ),
                       ),
                     ],
@@ -2097,6 +2131,47 @@ class _ItemMiniStat extends StatelessWidget {
           ),
         ),
       ],
+    ),
+  );
+}
+
+class DeliveryNoteListScreen extends StatelessWidget {
+  const DeliveryNoteListScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      appBar: AppBar(
+        backgroundColor: AppColors.white,
+        surfaceTintColor: Colors.transparent,
+        title: const Text(
+          'DN Tracking',
+          style: TextStyle(
+            color: AppColors.primary,
+            fontWeight: FontWeight.w900,
+          ),
+        ),
+      ),
+      body: const LogisticsDeliveryTab(),
+    );
+  }
+}
+
+InputDecoration _trackingFilterDecoration(String label, IconData icon) {
+  return InputDecoration(
+    labelText: label,
+    filled: true,
+    fillColor: AppColors.white,
+    isDense: true,
+    prefixIcon: Icon(icon, size: 18),
+    border: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(16),
+      borderSide: const BorderSide(color: AppColors.border),
+    ),
+    enabledBorder: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(16),
+      borderSide: const BorderSide(color: AppColors.border),
     ),
   );
 }

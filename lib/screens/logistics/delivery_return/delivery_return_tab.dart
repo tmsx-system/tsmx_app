@@ -33,6 +33,7 @@ class _DeliveryReturnTabState extends State<DeliveryReturnTab> {
   List<DeliveryReturnSummary> _rows = const [];
   Map<String, List<String>> _actionsByName = const {};
   String _company = '';
+  String _documentStatus = '';
   DateTime? _postingFrom;
   DateTime? _postingTo;
   Map<String, dynamic>? _detailCache;
@@ -227,6 +228,7 @@ class _DeliveryReturnTabState extends State<DeliveryReturnTab> {
       final company = detail['company']?.toString() ?? row.company;
       String deliveryNoteDate = '';
       String deliveryNoteStatus = '';
+      String documentStatus = '';
       String? deliveryNoteWarning;
       if (deliveryNote.isNotEmpty) {
         try {
@@ -240,6 +242,8 @@ class _DeliveryReturnTabState extends State<DeliveryReturnTab> {
             2 => 'Cancelled',
             _ => 'Draft',
           };
+          documentStatus =
+              note['custom_status_dokumen']?.toString().trim() ?? '';
           final isReturn = note['is_return'];
           if (isReturn == true || isReturn == 1 || isReturn?.toString() == '1') {
             deliveryNoteStatus = '$deliveryNoteStatus · Return';
@@ -341,6 +345,11 @@ class _DeliveryReturnTabState extends State<DeliveryReturnTab> {
             SellingDetailInfo(
               label: 'Status Delivery Note',
               value: deliveryNoteStatus,
+            ),
+          if (documentStatus.isNotEmpty)
+            SellingDetailInfo(
+              label: 'Status Dokumen',
+              value: documentStatus,
             ),
           if ((deliveryNoteWarning ?? '').isNotEmpty)
             SellingDetailInfo(
@@ -570,9 +579,55 @@ class _DeliveryReturnTabState extends State<DeliveryReturnTab> {
               ],
             ],
           ),
+          const SizedBox(height: 10),
+          DropdownButtonFormField<String>(
+            key: ValueKey('return-document-status-$_documentStatus'),
+            initialValue: _documentStatusOptions.contains(_documentStatus)
+                ? _documentStatus
+                : '',
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: 'Status Dokumen',
+              isDense: true,
+            ),
+            items: [
+              for (final value in _documentStatusOptions)
+                DropdownMenuItem(
+                  value: value,
+                  child: Text(
+                    value.isEmpty ? 'Semua status dokumen' : value,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+            ],
+            onChanged: _loading
+                ? null
+                : (value) => setState(() => _documentStatus = value ?? ''),
+          ),
         ],
       ),
     );
+  }
+
+  static const _documentStatusOptions = [
+    '',
+    'Pending SPG',
+    'Faktur Hilang',
+    'Pending Driver',
+    'Dokumen Tidak Lengkap',
+    'Selisih Harga',
+    'Surat Jalan Hanya Sementara',
+    'Kurang RN',
+    'RN Tidak Sesuai / Salah',
+    'Selesai',
+  ];
+
+  List<DeliveryReturnSummary> get _visibleRows {
+    final selected = _documentStatus.trim();
+    if (selected.isEmpty) return _rows;
+    return _rows
+        .where((row) => row.documentStatus.trim() == selected)
+        .toList(growable: false);
   }
 
   @override
@@ -612,8 +667,14 @@ class _DeliveryReturnTabState extends State<DeliveryReturnTab> {
                       'Belum ada dokumen untuk filter / akses Anda. Ubah filter atau buat transaksi baru.',
                   icon: Icons.assignment_return_rounded,
                 )
+              else if (_visibleRows.isEmpty)
+                const ErpEmptyState(
+                  title: 'Status dokumen tidak ditemukan',
+                  message: 'Ubah filter Status Dokumen.',
+                  icon: Icons.filter_alt_off_rounded,
+                )
               else
-                ..._rows.map(_card),
+                ..._visibleRows.map(_card),
               const SizedBox(height: 88),
             ],
           ),
@@ -683,6 +744,10 @@ class _DeliveryReturnTabState extends State<DeliveryReturnTab> {
                           height: 1.35,
                         ),
                       ),
+                      if (row.documentStatus.trim().isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        ErpStatusBadge(statusText: row.documentStatus.trim()),
+                      ],
                     ],
                   ),
                 ),

@@ -8,6 +8,7 @@ import '../../state/logistics/logistics_overview_state.dart';
 import '../../theme/app_colors.dart';
 import '../../widgets/responsive/responsive_layout.dart';
 import '../shared/role_main_screen.dart';
+import 'logistics_delivery_tab.dart';
 import 'logistics_operations_tab.dart';
 import 'logistics_overview_tab.dart';
 import 'delivery_return/delivery_return_tab.dart';
@@ -74,7 +75,7 @@ class _LogisticsMainScreenState extends State<LogisticsMainScreen> {
       if (!context.mounted) return;
       await context.read<LogisticsOverviewState>().refreshDeliveryNotes();
     }
-    if (key == 'ops' && permissions.canReadDeliveryNote) {
+    if (key == 'dn' && permissions.canReadDeliveryNote) {
       if (!context.mounted) return;
       await context.read<LogisticsDeliveryState>().refreshDeliveryNotes();
     }
@@ -113,6 +114,19 @@ class _LogisticsMainScreenState extends State<LogisticsMainScreen> {
             label: 'Transaksi',
           ),
           builder: _operationsTab,
+        ),
+      );
+    }
+    if (permissions.canReadDeliveryNote) {
+      entries.add(
+        const _LogisticsMenuEntry(
+          key: 'dn',
+          destination: NavigationDestination(
+            icon: Icon(Icons.assignment_turned_in_outlined),
+            selectedIcon: Icon(Icons.assignment_turned_in_rounded),
+            label: 'DN Tracking',
+          ),
+          builder: _dnTrackingTab,
         ),
       );
     }
@@ -158,6 +172,7 @@ class _LogisticsMainScreenState extends State<LogisticsMainScreen> {
 }
 
 Widget _operationsTab(ValueChanged<int> _) => const LogisticsOperationsTab();
+Widget _dnTrackingTab(ValueChanged<int> _) => const LogisticsDeliveryTab();
 
 class _LogisticsDoctypePermissions {
   final bool canReadDeliveryNote;
@@ -175,10 +190,7 @@ class _LogisticsDoctypePermissions {
   });
 
   bool get canUseOps =>
-      canReadDeliveryNote ||
-      canReadDeliveryTrip ||
-      canReadDriver ||
-      canReadVehicle;
+      canReadDeliveryTrip || canReadDriver || canReadVehicle;
 }
 
 class _LogisticsMenuEntry {
