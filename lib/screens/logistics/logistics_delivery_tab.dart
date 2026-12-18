@@ -31,6 +31,7 @@ class _LogisticsDeliveryTabState extends State<LogisticsDeliveryTab> {
   String? _busyId;
   String? _error;
   bool _isOpeningDetail = false;
+  List<ErpItemOption> _customerResults = const [];
 
   @override
   void initState() {
@@ -260,6 +261,42 @@ class _LogisticsDeliveryTabState extends State<LogisticsDeliveryTab> {
                   ),
                   const SizedBox(height: 10),
                   ErpSearchableFilterField(
+                    label: 'Customer',
+                    selectedId: appState.customerFilter.trim().isEmpty
+                        ? null
+                        : appState.customerFilter,
+                    allLabel: 'Semua customer',
+                    decoration: _trackingFilterDecoration(
+                      'Customer',
+                      Icons.person_outline_rounded,
+                    ),
+                    options: [
+                      if (appState.customerFilter.trim().isNotEmpty)
+                        ErpItemOption(
+                          id: appState.customerFilter,
+                          label: appState.customerLabel.trim().isEmpty
+                              ? appState.customerFilter
+                              : appState.customerLabel,
+                        ),
+                    ],
+                    onSearch: _searchCustomers,
+                    onSelected: (value) {
+                      final id = value?.trim() ?? '';
+                      ErpItemOption? match;
+                      for (final option in _customerResults) {
+                        if (option.id == id) {
+                          match = option;
+                          break;
+                        }
+                      }
+                      context.read<LogisticsDeliveryState>().setCustomerFilter(
+                        id,
+                        label: match?.label ?? id,
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  ErpSearchableFilterField(
                     label: 'Status Dokumen',
                     selectedId: appState.documentStatusFilter.trim().isEmpty
                         ? null
@@ -467,6 +504,27 @@ class _LogisticsDeliveryTabState extends State<LogisticsDeliveryTab> {
         ),
       ),
     );
+  }
+
+  Future<List<ErpItemOption>> _searchCustomers(String query) async {
+    final rows = await context.read<LogisticsDeliveryState>().searchCustomers(
+      query: query,
+    );
+    final options = <ErpItemOption>[
+      for (final row in rows)
+        if ((row['name']?.toString().trim() ?? '').isNotEmpty)
+          ErpItemOption(
+            id: row['name'].toString().trim(),
+            label: (row['customer_name']?.toString().trim().isNotEmpty ?? false)
+                ? row['customer_name'].toString().trim()
+                : row['name'].toString().trim(),
+            subtitle: (row['customer_name']?.toString().trim().isNotEmpty ?? false)
+                ? row['name'].toString().trim()
+                : null,
+          ),
+    ];
+    _customerResults = options;
+    return options;
   }
 
   String _lastUpdatedLabel(String raw) {

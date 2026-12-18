@@ -31,10 +31,13 @@ mixin LogisticsDeliveryNoteQueryMixin on AppStateProxyNotifier {
     String? documentStatusField,
     String? documentStatus,
     String? company,
+    String? customer,
   }) async {
+    final customerId = customer?.trim() ?? '';
     final filters = <List<dynamic>>[
       ..._sellingPeriodFilters('posting_date'),
       ..._companyScopeFilters(company ?? appState.sellingCompanyFilter),
+      if (customerId.isNotEmpty) ['customer', '=', customerId],
       ...?_selectedParentSalesPersonFilter(),
       ...?_statusFilters(status),
       ...?_documentStatusFilters(documentStatusField, documentStatus),

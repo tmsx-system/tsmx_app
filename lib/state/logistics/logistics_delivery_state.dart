@@ -32,6 +32,8 @@ class LogisticsDeliveryState extends AppStateProxyNotifier
   ];
   String _companyFilter = '';
   bool _companyInitialized = false;
+  String _customerFilter = '';
+  String _customerLabel = '';
   String _documentStatusFilter = '';
   String _documentStatusField = _documentStatusFieldName;
   List<String> _documentStatusOptions = _defaultDocumentStatusOptions;
@@ -60,6 +62,8 @@ class LogisticsDeliveryState extends AppStateProxyNotifier
   String? get deliveryNotesError => _deliveryNotesError;
   String get documentStatusFilter => _documentStatusFilter;
   String get companyFilter => _companyFilter;
+  String get customerFilter => _customerFilter;
+  String get customerLabel => _customerLabel;
   List<String> get companies => appState.sellingCompanies;
   List<String> get documentStatusOptions => _documentStatusOptions;
   FrappeService get frappeService => appState.frappeService;
@@ -92,6 +96,8 @@ class LogisticsDeliveryState extends AppStateProxyNotifier
     _documentStatusFilter = '';
     _companyFilter = '';
     _companyInitialized = false;
+    _customerFilter = '';
+    _customerLabel = '';
     _deliveryNoteQueryVersion++;
     _deliveryNotesFetchInFlight = null;
   }
@@ -127,6 +133,7 @@ class LogisticsDeliveryState extends AppStateProxyNotifier
         documentStatusField: _documentStatusField,
         documentStatus: _documentStatusFilter,
         company: _companyFilter,
+        customer: _customerFilter,
       );
       if (version != _deliveryNoteQueryVersion) return;
       final ids = _deliveryNotes.map((note) => note.id).toSet();
@@ -168,6 +175,41 @@ class LogisticsDeliveryState extends AppStateProxyNotifier
     _companyFilter = next;
     _deliveryNotesFetchInFlight = null;
     await refreshDeliveryNotes();
+  }
+
+  Future<void> setCustomerFilter(String value, {String label = ''}) async {
+    final next = value.trim();
+    if (_customerFilter == next &&
+        (next.isEmpty || _customerLabel == label.trim())) {
+      return;
+    }
+    _customerFilter = next;
+    _customerLabel = next.isEmpty ? '' : (label.trim().isEmpty ? next : label.trim());
+    _deliveryNotesFetchInFlight = null;
+    await refreshDeliveryNotes();
+  }
+
+  Future<List<Map<String, dynamic>>> searchCustomers({
+    String query = '',
+    int limit = 40,
+  }) async {
+    await frappeService.ensureLoggedIn();
+    final text = query.trim();
+    return frappeService.fetchResource(
+      'Customer',
+      fields: const ['name', 'customer_name'],
+      filters: const [
+        ['disabled', '=', 0],
+      ],
+      orFilters: text.isEmpty
+          ? null
+          : [
+              ['name', 'like', '%$text%'],
+              ['customer_name', 'like', '%$text%'],
+            ],
+      orderBy: 'customer_name asc',
+      limit: limit,
+    );
   }
 
   Future<void> setDocumentStatusFilter(String value) async {
@@ -237,6 +279,7 @@ class LogisticsDeliveryState extends AppStateProxyNotifier
         documentStatusField: _documentStatusField,
         documentStatus: _documentStatusFilter,
         company: _companyFilter,
+        customer: _customerFilter,
       );
       if (version != _deliveryNoteQueryVersion) return;
       _deliveryNotes = docs;
