@@ -49,6 +49,7 @@ class DeliveryNote {
   final String documentStatus;
   final int docStatus;
   final String date;
+  final String modified;
   final int itemsCount;
   final List<DeliveryNoteItem> items;
 
@@ -61,6 +62,7 @@ class DeliveryNote {
     this.documentStatus = '',
     this.docStatus = 0,
     required this.date,
+    this.modified = '',
     required this.itemsCount,
     this.items = const [],
   });
@@ -101,6 +103,7 @@ class DeliveryNote {
           json['posting_date']?.toString() ??
           json['transaction_date']?.toString() ??
           '',
+      modified: json['modified']?.toString() ?? '',
       itemsCount: NumParse.asInt(json['total_qty']),
       items: items,
     );
@@ -115,6 +118,7 @@ class DeliveryNote {
     String? documentStatus,
     int? docStatus,
     String? date,
+    String? modified,
     int? itemsCount,
     List<DeliveryNoteItem>? items,
   }) {
@@ -127,6 +131,7 @@ class DeliveryNote {
       documentStatus: documentStatus ?? this.documentStatus,
       docStatus: docStatus ?? this.docStatus,
       date: date ?? this.date,
+      modified: modified ?? this.modified,
       itemsCount: itemsCount ?? this.itemsCount,
       items: items ?? this.items,
     );

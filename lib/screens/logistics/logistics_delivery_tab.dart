@@ -85,12 +85,6 @@ class _LogisticsDeliveryTabState extends State<LogisticsDeliveryTab> {
     };
   }
 
-  bool _isOutstanding(DeliveryNote row) {
-    return row.statusKey != DeliveryNoteStatusKey.completed &&
-        row.statusKey != DeliveryNoteStatusKey.cancelled &&
-        row.statusKey != DeliveryNoteStatusKey.closed;
-  }
-
   Future<void> _chooseProofPhoto(DeliveryNote row) async {
     final source = await showModalBottomSheet<ImageSource>(
       context: context,
@@ -224,17 +218,6 @@ class _LogisticsDeliveryTabState extends State<LogisticsDeliveryTab> {
   Widget build(BuildContext context) {
     final appState = context.watch<LogisticsDeliveryState>();
     final rows = _filter(appState.deliveryNotes);
-    final allRows = appState.deliveryNotes;
-    final outstandingRows = allRows.where(_isOutstanding).toList();
-    final outstanding = outstandingRows.length;
-    final completed = allRows
-        .where((row) => row.statusKey == DeliveryNoteStatusKey.completed)
-        .length;
-    final draft = allRows.where((row) => row.docStatus == 0).length;
-    final outstandingValue = outstandingRows.fold<double>(
-      0,
-      (total, row) => total + row.value,
-    );
 
     return RefreshIndicator(
       onRefresh: _refresh,
@@ -251,37 +234,6 @@ class _LogisticsDeliveryTabState extends State<LogisticsDeliveryTab> {
               padding: logisticsPagePaddingOf(context).copyWith(bottom: 0),
               sliver: SliverList.list(
                 children: [
-                  LogisticsMetricGrid(
-                    footer: '${allRows.length} dokumen pengiriman dimuat',
-                    items: [
-                      LogisticsMetricItem(
-                        label: 'Outstanding',
-                        value: '$outstanding',
-                        icon: Icons.pending_actions_rounded,
-                        color: AppColors.warning,
-                      ),
-                      LogisticsMetricItem(
-                        label: 'Completed',
-                        value: '$completed',
-                        icon: Icons.task_alt_rounded,
-                        color: AppColors.success,
-                      ),
-                      LogisticsMetricItem(
-                        label: 'Draft',
-                        value: '$draft',
-                        icon: Icons.edit_note_rounded,
-                        color: AppColors.slate,
-                      ),
-                      LogisticsMetricItem(
-                        label: 'Nilai Outstanding',
-                        value: 'Rp ${formatErpCurrency(outstandingValue)}',
-                        icon: Icons.payments_outlined,
-                        color: AppColors.primary,
-                        compactValue: true,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
                   LogisticsSearchField(
                     controller: _search,
                     onChanged: _searchChanged,
@@ -491,6 +443,17 @@ class _LogisticsDeliveryTabState extends State<LogisticsDeliveryTab> {
                         fontWeight: FontWeight.w900,
                       ),
                     ),
+                    if (_lastUpdatedLabel(row.modified).isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        _lastUpdatedLabel(row.modified),
+                        style: const TextStyle(
+                          color: AppColors.slate,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 4),
                     const Icon(
                       Icons.chevron_right_rounded,
@@ -504,6 +467,20 @@ class _LogisticsDeliveryTabState extends State<LogisticsDeliveryTab> {
         ),
       ),
     );
+  }
+
+  String _lastUpdatedLabel(String raw) {
+    final parsed = DateTime.tryParse(raw);
+    if (parsed == null) return '';
+    final diff = DateTime.now().difference(parsed.toLocal());
+    if (diff.inMinutes < 1) return 'baru saja';
+    if (diff.inMinutes < 60) return '${diff.inMinutes} m';
+    if (diff.inHours < 24) return '${diff.inHours} h';
+    if (diff.inDays < 30) return '${diff.inDays} d';
+    final local = parsed.toLocal();
+    final day = local.day.toString().padLeft(2, '0');
+    final month = local.month.toString().padLeft(2, '0');
+    return '$day-$month-${local.year}';
   }
 
   Color _deliveryStatusColor(DeliveryNote row) {

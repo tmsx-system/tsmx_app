@@ -55,11 +55,12 @@ mixin LogisticsDeliveryNoteQueryMixin on AppStateProxyNotifier {
         'net_total',
         'grand_total',
         'total_qty',
+        'modified',
         if (documentField.isNotEmpty) documentField,
       ],
       limit: documentPageSize,
       limitStart: limitStart,
-      orderBy: 'posting_date desc, name desc',
+      orderBy: 'modified desc, name desc',
       filters: filters,
       orFilters: _searchFilters(search, const [
         'name',
