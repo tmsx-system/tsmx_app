@@ -27,7 +27,6 @@ class _LogisticsDeliveryTabState extends State<LogisticsDeliveryTab> {
   final _search = TextEditingController();
   final _picker = ImagePicker();
   Timer? _debounce;
-  _DeliveryScope _scope = _DeliveryScope.all;
   String? _busyId;
   String? _error;
   bool _isOpeningDetail = false;
@@ -62,28 +61,11 @@ class _LogisticsDeliveryTabState extends State<LogisticsDeliveryTab> {
   List<DeliveryNote> _filter(List<DeliveryNote> rows) {
     final query = _search.text.trim().toLowerCase();
     return rows.where((row) {
-      if (!_matchesScope(row)) return false;
       return query.isEmpty ||
           row.id.toLowerCase().contains(query) ||
           row.customer.toLowerCase().contains(query) ||
           row.statusText.toLowerCase().contains(query);
     }).toList();
-  }
-
-  bool _matchesScope(DeliveryNote row) {
-    return switch (_scope) {
-      _DeliveryScope.all => true,
-      _DeliveryScope.draft => row.statusKey == DeliveryNoteStatusKey.draft,
-      _DeliveryScope.toBill => row.statusKey == DeliveryNoteStatusKey.toBill,
-      _DeliveryScope.completed =>
-        row.statusKey == DeliveryNoteStatusKey.completed,
-      _DeliveryScope.returnIssued =>
-        row.statusKey == DeliveryNoteStatusKey.returnIssued ||
-            row.statusKey == DeliveryNoteStatusKey.returnDoc,
-      _DeliveryScope.cancelled =>
-        row.statusKey == DeliveryNoteStatusKey.cancelled,
-      _DeliveryScope.closed => row.statusKey == DeliveryNoteStatusKey.closed,
-    };
   }
 
   Future<void> _chooseProofPhoto(DeliveryNote row) async {
@@ -296,28 +278,12 @@ class _LogisticsDeliveryTabState extends State<LogisticsDeliveryTab> {
                     },
                   ),
                   const SizedBox(height: 10),
-                  ErpSearchableFilterField(
-                    label: 'Status Dokumen',
-                    selectedId: appState.documentStatusFilter.trim().isEmpty
-                        ? null
-                        : appState.documentStatusFilter,
-                    allLabel: 'Semua status dokumen',
-                    decoration: _trackingFilterDecoration(
-                      'Status Dokumen',
-                      Icons.fact_check_outlined,
-                    ),
-                    options: [
-                      for (final status in appState.documentStatusOptions)
-                        ErpItemOption(id: status, label: status),
-                    ],
-                    onSelected: (value) => context
+                  _DocumentStatusSelector(
+                    selected: appState.documentStatusFilter,
+                    options: appState.documentStatusOptions,
+                    onChanged: (value) => context
                         .read<LogisticsDeliveryState>()
-                        .setDocumentStatusFilter(value ?? ''),
-                  ),
-                  const SizedBox(height: 10),
-                  _DeliveryScopeSelector(
-                    selected: _scope,
-                    onChanged: (scope) => setState(() => _scope = scope),
+                        .setDocumentStatusFilter(value),
                   ),
                   if (appState.isDeliveryNotesLoading) ...[
                     const SizedBox(height: 10),
@@ -2211,49 +2177,32 @@ InputDecoration _trackingFilterDecoration(String label, IconData icon) {
   );
 }
 
-enum _DeliveryScope {
-  all,
-  draft,
-  toBill,
-  completed,
-  returnIssued,
-  cancelled,
-  closed,
-}
-
-class _DeliveryScopeSelector extends StatelessWidget {
-  const _DeliveryScopeSelector({
+class _DocumentStatusSelector extends StatelessWidget {
+  const _DocumentStatusSelector({
     required this.selected,
+    required this.options,
     required this.onChanged,
   });
 
-  final _DeliveryScope selected;
-  final ValueChanged<_DeliveryScope> onChanged;
+  final String selected;
+  final List<String> options;
+  final ValueChanged<String> onChanged;
 
   @override
   Widget build(BuildContext context) {
-    const options = [
-      (_DeliveryScope.all, 'Semua'),
-      (_DeliveryScope.draft, 'Draft'),
-      (_DeliveryScope.toBill, 'To Bill'),
-      (_DeliveryScope.completed, 'Completed'),
-      (_DeliveryScope.returnIssued, 'Return Issued'),
-      (_DeliveryScope.cancelled, 'Cancelled'),
-      (_DeliveryScope.closed, 'Closed'),
-    ];
-
+    final chips = ['', ...options];
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Row(
-        children: options.map((option) {
-          final scope = option.$1;
-          final active = selected == scope;
+        children: chips.map((status) {
+          final active = selected.trim() == status;
+          final label = status.isEmpty ? 'Semua' : status;
           return Padding(
             padding: const EdgeInsets.only(right: 8),
             child: ChoiceChip(
               selected: active,
-              label: Text(option.$2),
-              onSelected: (_) => onChanged(scope),
+              label: Text(label),
+              onSelected: (_) => onChanged(status),
               selectedColor: AppColors.softGreen,
               backgroundColor: AppColors.white,
               labelStyle: TextStyle(
