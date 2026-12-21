@@ -31,6 +31,7 @@ class CreatePurchaseOrderScreen extends StatefulWidget {
 class _CreatePurchaseOrderScreenState extends State<CreatePurchaseOrderScreen> {
   final _formKey = GlobalKey<FormState>();
   final _supplierCtrl = TextEditingController();
+  String _supplierId = '';
   final _qtyCtrl = TextEditingController(text: '1');
   final _uomCtrl = TextEditingController();
   final _rateCtrl = TextEditingController();
@@ -149,7 +150,7 @@ class _CreatePurchaseOrderScreenState extends State<CreatePurchaseOrderScreen> {
   }
 
   _SupplierOption? _selectedSupplierOption() {
-    final id = _supplierCtrl.text.trim();
+    final id = _supplierId.trim();
     if (id.isEmpty) return null;
     for (final supplier in _supplierOptions) {
       if (supplier.id == id) return supplier;
@@ -160,13 +161,73 @@ class _CreatePurchaseOrderScreenState extends State<CreatePurchaseOrderScreen> {
   String _selectedSupplierLabel() {
     final supplier = _selectedSupplierOption();
     final label = supplier?.label.trim() ?? '';
-    final id = _supplierCtrl.text.trim();
+    final id = _supplierId.trim();
     if (label.isEmpty || label == id) return '';
     return label;
   }
 
+  void _syncSupplierDisplay() {
+    final label = _selectedSupplierLabel();
+    _supplierCtrl.text = label.isNotEmpty ? label : _supplierId;
+  }
+
+  void _ensureSupplierOption(String supplierId, String supplierName) {
+    final id = supplierId.trim();
+    if (id.isEmpty) return;
+    final label = supplierName.trim().isEmpty ? id : supplierName.trim();
+    final index = _supplierOptions.indexWhere((supplier) => supplier.id == id);
+    if (index >= 0) {
+      final current = _supplierOptions[index];
+      if (current.label.trim().isEmpty || current.label.trim() == id) {
+        _supplierOptions = [
+          for (var i = 0; i < _supplierOptions.length; i++)
+            if (i == index) _SupplierOption(id: id, label: label) else _supplierOptions[i],
+        ];
+      }
+      return;
+    }
+    _supplierOptions = [
+      _SupplierOption(id: id, label: label),
+      ..._supplierOptions,
+    ];
+  }
+
+  void _ensureOrderItemOptions(PurchaseOrder order) {
+    final byCode = {for (final item in _itemOptions) item.code: item};
+    for (final item in order.items) {
+      final code = item.itemCode.trim();
+      if (code.isEmpty || byCode.containsKey(code)) continue;
+      final name = item.itemName.trim().isEmpty ? code : item.itemName.trim();
+      byCode[code] = _ItemOption(code: code, label: '$name ($code)');
+    }
+    _itemOptions = byCode.values.toList();
+  }
+
+  Future<void> _ensureEditingSupplier(PurchaseOrder order) async {
+    final supplierId = order.supplierId.trim();
+    if (supplierId.isEmpty) return;
+    var supplierName = order.vendor.trim();
+    if (supplierName.isEmpty ||
+        supplierName == supplierId ||
+        supplierName == 'Unknown Supplier') {
+      try {
+        final doc = await context
+            .read<PurchaseOrderState>()
+            .frappeService
+            .fetchDocument('Supplier', supplierId);
+        supplierName = doc['supplier_name']?.toString().trim() ?? supplierName;
+      } catch (_) {}
+    }
+    if (!mounted || _supplierId != supplierId) return;
+    setState(() {
+      _ensureSupplierOption(supplierId, supplierName);
+      _syncSupplierDisplay();
+    });
+  }
+
   void _clearSupplier() {
     setState(() {
+      _supplierId = '';
       _supplierCtrl.clear();
       _supplierError = null;
     });
@@ -308,7 +369,7 @@ class _CreatePurchaseOrderScreenState extends State<CreatePurchaseOrderScreen> {
           icon: Icons.store_mall_directory_outlined,
           searchHint: 'Search supplier',
           loadOptions: loadOptions,
-          selectedId: _supplierCtrl.text.trim(),
+          selectedId: _supplierId.trim(),
           idOf: (supplier) => supplier.id,
           titleOf: (supplier) => supplier.label,
           subtitleOf: (supplier) => supplier.id,
@@ -353,7 +414,9 @@ class _CreatePurchaseOrderScreenState extends State<CreatePurchaseOrderScreen> {
     final supplier = await _showSupplierSelectSheet();
     if (supplier == null || !mounted) return;
     setState(() {
-      _supplierCtrl.text = supplier.id;
+      _supplierId = supplier.id;
+      _ensureSupplierOption(supplier.id, supplier.label);
+      _syncSupplierDisplay();
       _supplierError = null;
     });
   }
@@ -393,6 +456,9 @@ class _CreatePurchaseOrderScreenState extends State<CreatePurchaseOrderScreen> {
     });
 
     try {
+      final editingOrderFuture = widget.isEditMode
+          ? appState.loadPurchaseOrderDetail(widget.editOrderId!)
+          : null;
       if (appState.warehouses.isEmpty) {
         await appState.refreshWarehouses();
       }
@@ -411,9 +477,14 @@ class _CreatePurchaseOrderScreenState extends State<CreatePurchaseOrderScreen> {
           appState.preferredCompany(_companyOptions) ??
           (_companyOptions.isNotEmpty ? _companyOptions.first : null);
 
-      final suppliers = await _fetchSupplierOptions(appState);
-      final items = await _fetchItemOptions(appState);
-      final series = await appState.fetchNamingSeries('Purchase Order');
+      final loaded = await Future.wait([
+        _fetchSupplierOptions(appState),
+        _fetchItemOptions(appState),
+        appState.fetchNamingSeries('Purchase Order'),
+      ]);
+      final suppliers = loaded[0] as List<_SupplierOption>;
+      final items = loaded[1] as List<_ItemOption>;
+      final series = loaded[2] as List<String>;
 
       if (!mounted) return;
       setState(() {
@@ -438,11 +509,10 @@ class _CreatePurchaseOrderScreenState extends State<CreatePurchaseOrderScreen> {
         }
       });
       if (widget.isEditMode) {
-        final editingOrder = await appState.loadPurchaseOrderDetail(
-          widget.editOrderId!,
-        );
+        final editingOrder = await editingOrderFuture!;
         if (!mounted) return;
         _applyEditingOrder(editingOrder);
+        await _ensureEditingSupplier(editingOrder);
       }
     } finally {
       if (mounted) {
@@ -464,7 +534,10 @@ class _CreatePurchaseOrderScreenState extends State<CreatePurchaseOrderScreen> {
   void _applyEditingOrder(PurchaseOrder order) {
     final firstItem = order.items.isNotEmpty ? order.items.first : null;
     setState(() {
-      _supplierCtrl.text = order.supplierId;
+      _supplierId = order.supplierId;
+      _ensureSupplierOption(order.supplierId, order.vendor);
+      _ensureOrderItemOptions(order);
+      _syncSupplierDisplay();
       _selectedDate = _parseDate(order.eta) ?? _selectedDate;
       _requiredByDate = _selectedDate;
       if (firstItem != null) {
@@ -645,7 +718,7 @@ class _CreatePurchaseOrderScreenState extends State<CreatePurchaseOrderScreen> {
       if (widget.isEditMode) {
         await appState.updatePurchaseOrder(
           orderId: widget.editOrderId!,
-          supplier: _supplierCtrl.text.trim(),
+          supplier: _supplierId.trim(),
           items: items,
           warehouse: _selectedWarehouse,
           company: _selectedCompany,
@@ -655,7 +728,7 @@ class _CreatePurchaseOrderScreenState extends State<CreatePurchaseOrderScreen> {
         );
       } else {
         await appState.createPurchaseOrder(
-          supplier: _supplierCtrl.text.trim(),
+          supplier: _supplierId.trim(),
           items: items,
           namingSeries: _selectedSeries!,
           warehouse: _selectedWarehouse,
@@ -911,7 +984,7 @@ class _CreatePurchaseOrderScreenState extends State<CreatePurchaseOrderScreen> {
                               hintText: _isLoadingSelectors
                                   ? 'Loading supplier...'
                                   : 'Pilih atau search supplier',
-                              suffixIcon: _supplierCtrl.text.isNotEmpty
+                              suffixIcon: _supplierId.isNotEmpty
                                   ? IconButton(
                                       tooltip: 'Bersihkan Supplier',
                                       onPressed: _clearSupplier,
@@ -924,25 +997,10 @@ class _CreatePurchaseOrderScreenState extends State<CreatePurchaseOrderScreen> {
                                     ),
                               errorText: _supplierError,
                             ),
-                        validator: (value) =>
-                            value == null || value.trim().isEmpty
+                        validator: (_) => _supplierId.trim().isEmpty
                             ? 'Supplier wajib diisi'
                             : null,
                       ),
-                      if (_selectedSupplierLabel().isNotEmpty) ...[
-                        const SizedBox(height: 10),
-                        TextFormField(
-                          key: ValueKey(
-                            'supplier_name_${_supplierCtrl.text.trim()}',
-                          ),
-                          initialValue: _selectedSupplierLabel(),
-                          readOnly: true,
-                          decoration: _fieldDecoration(
-                            'Supplier Name',
-                            icon: Icons.badge_outlined,
-                          ),
-                        ),
-                      ],
                       const SizedBox(height: 12),
 
                       Builder(

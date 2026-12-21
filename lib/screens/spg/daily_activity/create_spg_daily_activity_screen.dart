@@ -10,6 +10,7 @@ import '../../../theme/app_colors.dart';
 import '../../../widgets/erp/erp_error_box.dart';
 import '../../../widgets/erp/erp_item_autocomplete_field.dart';
 import '../../../utils/erp_error_message.dart';
+import '../../../utils/upload_limits.dart';
 import '../../../widgets/responsive/responsive_layout.dart';
 
 class CreateSpgDailyActivityScreen extends StatefulWidget {
@@ -54,12 +55,16 @@ class _CreateSpgDailyActivityScreenState
     try {
       final state = context.read<SpgState>();
       final selectsEmployee = !state.mobileAccess.isSpg;
-      final employees = selectsEmployee
-          ? await state.fetchSpgEmployeeChoices(onDate: _activityDate)
-          : const <Map<String, dynamic>>[];
-      final customers = selectsEmployee
-          ? const <SpgCustomerOption>[]
-          : await _customersFor(state, '');
+      final loaded = await Future.wait([
+        selectsEmployee
+            ? state.fetchSpgEmployeeChoices(onDate: _activityDate)
+            : Future.value(const <Map<String, dynamic>>[]),
+        selectsEmployee
+            ? Future.value(const <SpgCustomerOption>[])
+            : _customersFor(state, ''),
+      ]);
+      final employees = loaded[0] as List<Map<String, dynamic>>;
+      final customers = loaded[1] as List<SpgCustomerOption>;
       if (!mounted) return;
       setState(() {
         _customers = customers;
@@ -163,7 +168,9 @@ class _CreateSpgDailyActivityScreenState
       maxWidth: 1280,
     );
     if (image == null || !mounted) return;
-    setState(() => _photos = [..._photos, image]);
+    final allowed = await UploadLimits.keepAllowed(context, [image]);
+    if (allowed.isEmpty || !mounted) return;
+    setState(() => _photos = [..._photos, allowed.first]);
   }
 
   Future<void> _pickMultiple() async {
@@ -172,7 +179,9 @@ class _CreateSpgDailyActivityScreenState
       maxWidth: 1280,
     );
     if (images.isEmpty || !mounted) return;
-    setState(() => _photos = [..._photos, ...images]);
+    final allowed = await UploadLimits.keepAllowed(context, images);
+    if (allowed.isEmpty || !mounted) return;
+    setState(() => _photos = [..._photos, ...allowed]);
   }
 
   Future<void> _save() async {
@@ -311,7 +320,7 @@ class _CreateSpgDailyActivityScreenState
                 ),
                 SizedBox(height: 4),
                 Text(
-                  'Upload beberapa foto aktivitas customer.',
+                  'Upload beberapa foto aktivitas customer. ${UploadLimits.photoHint}',
                   style: TextStyle(
                     color: AppColors.slate,
                     fontSize: 12,

@@ -42,13 +42,15 @@ class RoleMainScreen extends StatefulWidget {
   State<RoleMainScreen> createState() => _RoleMainScreenState();
 }
 
-class _RoleMainScreenState extends State<RoleMainScreen> {
+class _RoleMainScreenState extends State<RoleMainScreen>
+    with WidgetsBindingObserver {
   late int _currentIndex;
   late final List<Widget> _screens;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _screens = widget.screensBuilder(_changeTab);
     _currentIndex = widget.initialTabIndex.clamp(0, _screens.length - 1);
     assert(
@@ -59,6 +61,19 @@ class _RoleMainScreenState extends State<RoleMainScreen> {
       if (!mounted) return;
       unawaited(_runInitialLoad());
     });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(context.read<AuthState>().enforceSessionLimit());
+    }
   }
 
   Future<void> _runInitialLoad() async {

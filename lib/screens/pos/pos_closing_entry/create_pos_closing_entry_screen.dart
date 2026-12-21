@@ -129,6 +129,9 @@ class _CreatePosClosingEntryScreenState
     });
     try {
       final state = context.read<PosState>();
+      final existingFuture = _isEditing
+          ? state.loadClosingDocument(widget.editName!.trim())
+          : null;
       await state.refreshOpenings();
       var openings = state.openings.where((row) => row.docStatus == 1).toList();
       final openOnly = openings
@@ -143,7 +146,10 @@ class _CreatePosClosingEntryScreenState
       });
 
       if (_isEditing) {
-        await _loadExisting(widget.editName!.trim());
+        await _loadExisting(
+          widget.editName!.trim(),
+          document: await existingFuture,
+        );
       } else if (_openingId != null) {
         await _applyOpening(_openingId!);
       }
@@ -156,9 +162,12 @@ class _CreatePosClosingEntryScreenState
     }
   }
 
-  Future<void> _loadExisting(String name) async {
+  Future<void> _loadExisting(
+    String name, {
+    Map<String, dynamic>? document,
+  }) async {
     final state = context.read<PosState>();
-    final doc = await state.loadClosingDocument(name);
+    final doc = document ?? await state.loadClosingDocument(name);
     if (!mounted) return;
 
     final openingId = doc['pos_opening_entry']?.toString().trim() ?? '';

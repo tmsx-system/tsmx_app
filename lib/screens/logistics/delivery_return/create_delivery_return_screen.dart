@@ -7,6 +7,7 @@ import '../../../models/delivery_return.dart';
 import '../../../state/logistics/delivery_return_state.dart';
 import '../../../theme/app_colors.dart';
 import '../../../utils/erp_error_message.dart';
+import '../../../utils/upload_limits.dart';
 import '../../../widgets/erp/erp_item_autocomplete_field.dart';
 import '../../selling/shared/sales_attachment_card.dart';
 import '../../selling/shared/sales_ui.dart';
@@ -135,7 +136,14 @@ class _CreateDeliveryReturnScreenState extends State<CreateDeliveryReturnScreen>
   }
 
   Future<void> _applyExisting(DeliveryReturnState state, String name) async {
-    final doc = await state.fetchDetail(name);
+    final loaded = await Future.wait<Object>([
+      state.fetchDetail(name),
+      state.resolveMeta(),
+      state.fetchAttachments(name).catchError((_) => <Map<String, dynamic>>[]),
+    ]);
+    final doc = loaded[0] as Map<String, dynamic>;
+    final meta = loaded[1] as dynamic;
+    final files = loaded[2] as List<Map<String, dynamic>>;
     _series = doc['naming_series']?.toString().trim() ?? _series;
     _company = doc['company']?.toString().trim() ?? _company;
     _customer = doc['customer']?.toString().trim() ?? _customer;
@@ -149,24 +157,18 @@ class _CreateDeliveryReturnScreenState extends State<CreateDeliveryReturnScreen>
         ? doc['workflow_state'].toString().trim()
         : 'Draft';
     _docstatus = int.tryParse(doc['docstatus']?.toString() ?? '') ?? 0;
-    try {
-      final files = await state.fetchAttachments(name);
-      _existingAttachmentNames = [
-        for (final row in files)
-          () {
-            final fileName = row['file_name']?.toString().trim() ?? '';
-            if (fileName.isNotEmpty) return fileName;
-            return row['name']?.toString().trim() ?? '';
-          }(),
-      ].where((item) => item.isNotEmpty).toList();
-    } catch (_) {
-      _existingAttachmentNames = const [];
-    }
+    _existingAttachmentNames = [
+      for (final row in files)
+        () {
+          final fileName = row['file_name']?.toString().trim() ?? '';
+          if (fileName.isNotEmpty) return fileName;
+          return row['name']?.toString().trim() ?? '';
+        }(),
+    ].where((item) => item.isNotEmpty).toList();
     final parsed = DateTime.tryParse(doc['posting_date']?.toString() ?? '');
     if (parsed != null) {
       _postingDate = DateTime(parsed.year, parsed.month, parsed.day);
     }
-    final meta = await state.resolveMeta();
     final rawItems =
         doc[meta.childTableField] ??
         doc['return_detail'] ??
@@ -378,7 +380,10 @@ class _CreateDeliveryReturnScreenState extends State<CreateDeliveryReturnScreen>
       imageQuality: 75,
       maxWidth: 1600,
     );
-    if (photo != null && mounted) setState(() => _photos.add(photo));
+    if (photo == null || !mounted) return;
+    final allowed = await UploadLimits.keepAllowed(context, [photo]);
+    if (allowed.isEmpty || !mounted) return;
+    setState(() => _photos.add(allowed.first));
   }
 
   Future<void> _pickGallery() async {
@@ -386,9 +391,10 @@ class _CreateDeliveryReturnScreenState extends State<CreateDeliveryReturnScreen>
       imageQuality: 75,
       maxWidth: 1600,
     );
-    if (photos.isNotEmpty && mounted) {
-      setState(() => _photos.addAll(photos));
-    }
+    if (photos.isEmpty || !mounted) return;
+    final allowed = await UploadLimits.keepAllowed(context, photos);
+    if (allowed.isEmpty || !mounted) return;
+    setState(() => _photos.addAll(allowed));
   }
 
   Future<int> _uploadPhotos(DeliveryReturnState state, String name) async {

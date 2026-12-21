@@ -48,6 +48,8 @@ class AuthState extends AppStateProxyNotifier {
     return appState.login(username, password, baseUrl: baseUrl);
   }
 
+  Future<void> enforceSessionLimit() => appState.enforceSessionLimit();
+
   Future<Map<String, String>?> loadSavedLoginCredentials() {
     return appState.loadSavedLoginCredentials();
   }

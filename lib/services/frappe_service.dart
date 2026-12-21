@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import '../config/app_config.dart';
 import '../utils/erp_error_message.dart';
+import '../utils/upload_limits.dart';
 
 class FrappeService {
   static const int maxPageLength = 10000;
@@ -303,6 +304,36 @@ class FrappeService {
     String? fieldname,
   }) async {
     await ensureLoggedIn();
+    final rejection = await UploadLimits.rejectionFor(filePath);
+    if (rejection != null) {
+      throw Exception(rejection);
+    }
+    try {
+      return await _uploadFileOnce(
+        filePath: filePath,
+        doctype: doctype,
+        documentName: documentName,
+        fieldname: fieldname,
+      );
+    } catch (error) {
+      if (!_shouldReloginForUpload(error) || !hasCredentials) rethrow;
+      _cookies.clear();
+      await login(username!, password!);
+      return _uploadFileOnce(
+        filePath: filePath,
+        doctype: doctype,
+        documentName: documentName,
+        fieldname: fieldname,
+      );
+    }
+  }
+
+  Future<Map<String, dynamic>> _uploadFileOnce({
+    required String filePath,
+    required String doctype,
+    required String documentName,
+    String? fieldname,
+  }) async {
     final request = http.MultipartRequest(
       'POST',
       Uri.parse('$baseUrl/api/method/upload_file'),
@@ -320,8 +351,11 @@ class FrappeService {
     });
     request.files.add(await http.MultipartFile.fromPath('file', filePath));
 
-    final streamed = await request.send();
-    final response = await http.Response.fromStream(streamed);
+    const uploadTimeout = Duration(seconds: 60);
+    final streamed = await request.send().timeout(uploadTimeout);
+    final response = await http.Response.fromStream(
+      streamed,
+    ).timeout(uploadTimeout);
     final decoded = await _decodeJson(response.body);
     if (response.statusCode != 200) {
       throw Exception(_extractFrappeError(decoded, response.statusCode));
@@ -330,6 +364,16 @@ class FrappeService {
     if (message is Map<String, dynamic>) return message;
     if (message is Map) return Map<String, dynamic>.from(message);
     throw Exception('Invalid upload response.');
+  }
+
+  bool _shouldReloginForUpload(Object error) {
+    final text = error.toString().toLowerCase();
+    return _isHtmlResponseError(error) ||
+        text.contains('session') ||
+        text.contains('login') ||
+        text.contains('403') ||
+        text.contains('401') ||
+        text.contains('permissionerror');
   }
 
   Future<List<int>> downloadPrintPdf({
@@ -353,7 +397,14 @@ class FrappeService {
           },
         );
 
-    final response = await _getBytes(uri);
+    var response = await _getBytes(uri, timeout: const Duration(seconds: 60));
+    if (!_looksLikePdf(response)) {
+      _cookies.clear();
+      if (hasCredentials) {
+        await login(username!, password!);
+        response = await _getBytes(uri, timeout: const Duration(seconds: 60));
+      }
+    }
     if (response.statusCode != 200) {
       dynamic decoded;
       try {
@@ -366,16 +417,23 @@ class FrappeService {
     if (response.bodyBytes.isEmpty) {
       throw Exception('ERPNext tidak mengembalikan file PDF.');
     }
-    final header = utf8.decode(
-      response.bodyBytes.take(5).toList(),
-      allowMalformed: true,
-    );
-    if (!header.startsWith('%PDF')) {
+    if (!_looksLikePdf(response)) {
       throw Exception(
         'ERPNext tidak mengembalikan PDF. Pastikan Print Format tersedia.',
       );
     }
     return response.bodyBytes;
+  }
+
+  bool _looksLikePdf(http.Response response) {
+    if (response.statusCode != 200 || response.bodyBytes.length < 4) {
+      return false;
+    }
+    final header = utf8.decode(
+      response.bodyBytes.take(5).toList(),
+      allowMalformed: true,
+    );
+    return header.startsWith('%PDF');
   }
 
   Future<List<String>> fetchPrintFormats(String doctype) async {
@@ -894,9 +952,11 @@ class FrappeService {
   Future<http.Response> _getBytes(
     Uri uri, {
     Map<String, String>? headers,
+    Duration? timeout,
   }) async {
+    final requestTimeout = timeout ?? _requestTimeout;
     final httpClient = HttpClient();
-    httpClient.connectionTimeout = _requestTimeout;
+    httpClient.connectionTimeout = requestTimeout;
     try {
       final request = await httpClient.getUrl(uri);
       request.headers.set(HttpHeaders.acceptHeader, 'application/pdf');
@@ -918,10 +978,10 @@ class FrappeService {
         sentRequestHeaders[name] = values.join(',');
       });
 
-      final response = await request.close().timeout(_requestTimeout);
+      final response = await request.close().timeout(requestTimeout);
       final responseBytes = await consolidateHttpClientResponseBytes(
         response,
-      ).timeout(_requestTimeout);
+      ).timeout(requestTimeout);
       _updateCookiesFromHeaders(response.headers);
       final responseHeaders = <String, String>{};
       response.headers.forEach((name, values) {

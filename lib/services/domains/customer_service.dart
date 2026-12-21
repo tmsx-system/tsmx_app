@@ -115,7 +115,23 @@ class CustomerService {
     String? salesPerson,
   }) async {
     final q = query.trim();
-    if (q.isEmpty) return fetchSalesCustomers(salesPerson: salesPerson);
+    if (q.isEmpty) {
+      final rows = await _frappe.fetchResource(
+        'Customer',
+        fields: const ['name', 'customer_name', 'primary_address'],
+        filters: [
+          if ((salesPerson?.trim() ?? '').isNotEmpty)
+            ['Sales Team', 'sales_person', '=', salesPerson!.trim()],
+        ],
+        orderBy: 'customer_name asc',
+        limit: 40,
+      );
+      final customers = rows
+          .map(SalesCustomerOption.fromJson)
+          .where((customer) => customer.id.isNotEmpty)
+          .toList();
+      return _withSalesPerson(customers, salesPerson);
+    }
     final person = salesPerson?.trim() ?? '';
     final rows = await _frappe.fetchResource(
       'Customer',

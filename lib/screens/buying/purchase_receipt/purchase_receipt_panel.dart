@@ -10,6 +10,7 @@ import '../../../../state/purchasing/purchase_receipt_state.dart';
 import '../../../../state/purchasing/purchasing_summary_state.dart';
 import '../../../theme/app_colors.dart';
 import '../../../utils/erp_doc_utils.dart';
+import '../../../utils/upload_limits.dart';
 import '../../../utils/erp_format.dart';
 import '../../../widgets/erp/document_trend_card.dart';
 import '../../../widgets/erp/erp_document_card.dart';
@@ -163,6 +164,15 @@ class _PurchaseReceiptPanelState extends State<PurchaseReceiptPanel> {
             icon: Icons.add_a_photo_outlined,
             onPressed: () => _pickAndUploadEvidence(detail.id),
           ),
+          const SizedBox(height: 6),
+          const Text(
+            UploadLimits.photoHint,
+            style: TextStyle(
+              color: AppColors.slate,
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
           const SizedBox(height: 10),
           _ReceiptAttachmentPreviewCard(
             key: ValueKey('${detail.id}-$_attachmentRefreshKey'),
@@ -223,6 +233,17 @@ class _PurchaseReceiptPanelState extends State<PurchaseReceiptPanel> {
                 title: const Text('Pilih foto dari galeri'),
                 onTap: () => Navigator.pop(context, ImageSource.gallery),
               ),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
+                child: Text(
+                  UploadLimits.photoHint,
+                  style: TextStyle(
+                    color: AppColors.slate,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
             ],
           ),
         ),
@@ -236,12 +257,14 @@ class _PurchaseReceiptPanelState extends State<PurchaseReceiptPanel> {
       maxWidth: 1600,
     );
     if (photo == null || !mounted) return;
+    final allowed = await UploadLimits.keepAllowed(context, [photo]);
+    if (allowed.isEmpty || !mounted) return;
 
     try {
       await context.read<PurchaseReceiptState>().uploadAttachment(
         doctype: 'Purchase Receipt',
         documentName: receiptId,
-        filePath: photo.path,
+        filePath: allowed.first.path,
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(

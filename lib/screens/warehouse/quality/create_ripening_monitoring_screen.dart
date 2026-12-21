@@ -72,8 +72,17 @@ class _CreateRipeningMonitoringScreenState
     try {
       final app = context.read<WarehouseStockState>().appState;
       await app.loadSellingFilterOptions();
-      final meta = await _api.resolveMeta();
-      final series = await _api.fetchNamingSeries();
+      final loaded = await Future.wait([
+        _api.resolveMeta(),
+        _api.fetchNamingSeries(),
+        if (_isEdit)
+          _api.fetchDetail(widget.existingName!.trim())
+        else
+          Future<Map<String, dynamic>?>.value(null),
+      ]);
+      final meta = loaded[0] as RipeningFieldMap;
+      final series = loaded[1] as List<String>;
+      final existingDoc = loaded[2] as Map<String, dynamic>?;
       if (!mounted) return;
       final companies = app.sellingCompanies;
       _meta = meta;
@@ -82,7 +91,7 @@ class _CreateRipeningMonitoringScreenState
       _company ??= app.preferredCompany(companies) ??
           (companies.isNotEmpty ? companies.first : null);
       if (_isEdit) {
-        final doc = await _api.fetchDetail(widget.existingName!.trim());
+        final doc = existingDoc ?? await _api.fetchDetail(widget.existingName!.trim());
         _company = _text(doc[meta.companyField]).isEmpty
             ? _company
             : _text(doc[meta.companyField]);

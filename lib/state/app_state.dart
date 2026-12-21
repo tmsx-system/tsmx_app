@@ -1076,6 +1076,9 @@ class AppState with ChangeNotifier {
   static const int _documentPageSize = 50;
   static const String _prefsFrappeConfigKey = 'frappe_config';
   static const String _prefsSkipAutoLoginKey = 'skip_auto_login';
+  static const String _prefsLoginAtKey = 'login_at';
+  static const Duration sessionMaxAge = Duration(hours: 8);
+  Timer? _sessionLimitTimer;
   static const String _prefsRememberDeviceKey = 'remember_device';
   static const String _prefsFrappeSiteHistoryKey = 'frappe_site_history';
   static const String _prefsSummaryCacheKey = 'erp_summary_cache';
@@ -1499,6 +1502,10 @@ class AppState with ChangeNotifier {
     if (await _shouldSkipAutoLogin()) {
       return false;
     }
+    if (await _loginSessionExpired()) {
+      await _setSkipAutoLogin(true);
+      return false;
+    }
 
     try {
       if (_frappeService.baseUrl.trim().isEmpty) return false;
@@ -1507,6 +1514,8 @@ class AppState with ChangeNotifier {
       _isAuthenticated = true;
       _currentUser = cfg['username'];
       await _setSkipAutoLogin(false);
+      await _ensureLoginTimestamp();
+      _startSessionLimitWatch();
       await _refreshSavedHubFeatures();
       await syncCurrentUserRoleFromFrappe();
       _startNotificationPolling();
@@ -1872,6 +1881,8 @@ class AppState with ChangeNotifier {
       _isAuthenticated = true;
       _currentUser = username;
       await _setSkipAutoLogin(false);
+      await _markLoginStarted();
+      _startSessionLimitWatch();
       await syncCurrentUserRoleFromFrappe();
       _startNotificationPolling();
       unawaited(prefetchInitialData());
@@ -2138,7 +2149,16 @@ class AppState with ChangeNotifier {
     _purchaseApprovalTodoCount = 1;
   }
 
+  Future<void> enforceSessionLimit() async {
+    if (!_isAuthenticated || _isSampleMode) return;
+    if (!await _loginSessionExpired()) return;
+    await logout();
+  }
+
   Future<void> logout() async {
+    _sessionLimitTimer?.cancel();
+    _sessionLimitTimer = null;
+    await _clearLoginTimestamp();
     _stopNotificationPolling();
     _activeSalesVisit = null;
     _activeSpgVisit = null;
@@ -2263,8 +2283,46 @@ class AppState with ChangeNotifier {
 
   @override
   void dispose() {
+    _sessionLimitTimer?.cancel();
     _stopNotificationPolling();
     super.dispose();
+  }
+
+  void _startSessionLimitWatch() {
+    _sessionLimitTimer?.cancel();
+    _sessionLimitTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      unawaited(enforceSessionLimit());
+    });
+  }
+
+  Future<void> _markLoginStarted() async {
+    final sp = await SharedPreferences.getInstance();
+    await sp.setString(_prefsLoginAtKey, DateTime.now().toIso8601String());
+  }
+
+  Future<void> _ensureLoginTimestamp() async {
+    final sp = await SharedPreferences.getInstance();
+    final existing = sp.getString(_prefsLoginAtKey)?.trim() ?? '';
+    if (existing.isNotEmpty) return;
+    await sp.setString(_prefsLoginAtKey, DateTime.now().toIso8601String());
+  }
+
+  Future<void> _clearLoginTimestamp() async {
+    try {
+      final sp = await SharedPreferences.getInstance();
+      await sp.remove(_prefsLoginAtKey);
+    } catch (_) {}
+  }
+
+  Future<bool> _loginSessionExpired() async {
+    try {
+      final sp = await SharedPreferences.getInstance();
+      final started = DateTime.tryParse(sp.getString(_prefsLoginAtKey) ?? '');
+      if (started == null) return false;
+      return DateTime.now().difference(started) >= sessionMaxAge;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<SalesOrder> loadSalesOrderDetail(String orderId) async {

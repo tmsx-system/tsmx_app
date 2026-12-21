@@ -14,6 +14,7 @@ import '../../utils/erp_format.dart';
 import '../../widgets/erp/erp_empty_state.dart';
 import '../../widgets/erp/erp_item_autocomplete_field.dart';
 import '../../utils/erp_error_message.dart';
+import '../../utils/upload_limits.dart';
 import 'logistics_widgets.dart';
 
 class LogisticsDeliveryTab extends StatefulWidget {
@@ -107,6 +108,17 @@ class _LogisticsDeliveryTabState extends State<LogisticsDeliveryTab> {
                 title: const Text('Pilih foto dari galeri'),
                 onTap: () => Navigator.pop(context, ImageSource.gallery),
               ),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
+                child: Text(
+                  UploadLimits.photoHint,
+                  style: TextStyle(
+                    color: AppColors.slate,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
             ],
           ),
         ),
@@ -119,6 +131,8 @@ class _LogisticsDeliveryTabState extends State<LogisticsDeliveryTab> {
       maxWidth: 1600,
     );
     if (photo == null || !mounted) return;
+    final allowed = await UploadLimits.keepAllowed(context, [photo]);
+    if (allowed.isEmpty || !mounted) return;
 
     setState(() {
       _busyId = row.id;
@@ -127,7 +141,7 @@ class _LogisticsDeliveryTabState extends State<LogisticsDeliveryTab> {
     try {
       await context.read<LogisticsDeliveryState>().uploadDeliveryNoteProof(
         deliveryNoteId: row.id,
-        filePath: photo.path,
+        filePath: allowed.first.path,
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -709,6 +723,15 @@ class _LogisticsDeliveryDetailScreenState
                   ),
                 ),
               ],
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              UploadLimits.photoHint,
+              style: TextStyle(
+                color: AppColors.slate,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+              ),
             ),
             const SizedBox(height: 16),
             _DeliveryProofSection(

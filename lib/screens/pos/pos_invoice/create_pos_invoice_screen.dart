@@ -208,6 +208,9 @@ class _CreatePosInvoiceScreenState extends State<CreatePosInvoiceScreen> {
     });
     try {
       final state = context.read<PosState>();
+      final existingFuture = _isEditing
+          ? state.loadInvoiceDocument(widget.editName!.trim())
+          : null;
       final results = await Future.wait([
         state.fetchSelectableProfileNames(),
         state.fetchCompanyOptions(),
@@ -221,7 +224,7 @@ class _CreatePosInvoiceScreenState extends State<CreatePosInvoiceScreen> {
             ['is_sales_item', '=', 1],
           ],
           orderBy: 'item_name asc',
-          limit: 500,
+          limit: 40,
         ),
         state.fetchNames(
           'Mode of Payment',
@@ -316,7 +319,10 @@ class _CreatePosInvoiceScreenState extends State<CreatePosInvoiceScreen> {
         await _applyPosProfile(_posProfile!);
       }
       if (_isEditing) {
-        await _loadExisting(widget.editName!.trim());
+        await _loadExisting(
+          widget.editName!.trim(),
+          document: await existingFuture,
+        );
       } else {
         _syncPrimaryPaymentAmount();
       }
@@ -400,13 +406,17 @@ class _CreatePosInvoiceScreenState extends State<CreatePosInvoiceScreen> {
     }
   }
 
-  Future<void> _loadExisting(String name) async {
+  Future<void> _loadExisting(
+    String name, {
+    Map<String, dynamic>? document,
+  }) async {
     final state = context.read<PosState>();
-    final doc = await state.loadInvoiceDocument(name);
+    final doc = document ?? await state.loadInvoiceDocument(name);
     if (!mounted) return;
 
     final profile = doc['pos_profile']?.toString().trim() ?? '';
     final customer = doc['customer']?.toString().trim() ?? '';
+    final customerName = doc['customer_name']?.toString().trim() ?? '';
     final company = doc['company']?.toString().trim() ?? '';
     final warehouse =
         (doc['set_warehouse'] ?? doc['warehouse'])?.toString().trim() ?? '';
@@ -515,8 +525,20 @@ class _CreatePosInvoiceScreenState extends State<CreatePosInvoiceScreen> {
         _customer = customer;
         if (!_customers.any((row) => row.id == customer)) {
           _customers = [
-            _LinkOption(id: customer, label: customer),
+            _LinkOption(
+              id: customer,
+              label: customerName.isEmpty ? customer : customerName,
+            ),
             ..._customers,
+          ];
+        } else if (customerName.isNotEmpty) {
+          _customers = [
+            for (final row in _customers)
+              if (row.id == customer &&
+                  (row.label.trim().isEmpty || row.label == customer))
+                _LinkOption(id: customer, label: customerName)
+              else
+                row,
           ];
         }
       }

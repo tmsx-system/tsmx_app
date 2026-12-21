@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../../theme/app_colors.dart';
+import '../../../utils/upload_limits.dart';
 
 class SalesAttachmentCard extends StatelessWidget {
   final String title;
@@ -44,7 +45,7 @@ class SalesAttachmentCard extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           const Text(
-            'Bisa lebih dari satu foto. Gambar masuk ke Attachments di ERPNext setelah dokumen disimpan.',
+            'Bisa lebih dari satu foto. ${UploadLimits.photoHint} Gambar masuk ke Attachments di ERPNext setelah dokumen disimpan.',
             style: TextStyle(
               color: AppColors.slate,
               fontWeight: FontWeight.w600,

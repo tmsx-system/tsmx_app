@@ -13,6 +13,7 @@ import '../../../models/warehouse_info.dart';
 import '../../../state/selling/sales_order_state.dart';
 import '../../../theme/app_colors.dart';
 import '../../../utils/erp_error_message.dart';
+import '../../../utils/upload_limits.dart';
 import '../../../widgets/erp/erp_item_autocomplete_field.dart';
 import '../../../widgets/responsive/responsive_layout.dart';
 import '../shared/sales_ui.dart';
@@ -37,6 +38,7 @@ class CreateSalesOrderScreen extends StatefulWidget {
 class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
   final _formKey = GlobalKey<FormState>();
   final _customerCtrl = TextEditingController();
+  String _customerId = '';
   final _qtyCtrl = TextEditingController(text: '1');
   final _rateCtrl = TextEditingController();
   final _discountCtrl = TextEditingController(text: '0');
@@ -336,8 +338,87 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
     return null;
   }
 
+  void _syncCustomerDisplay() {
+    final name = _selectedCustomerName();
+    _customerCtrl.text = name.isNotEmpty ? name : _customerId;
+  }
+
+  void _ensureCustomerOption(
+    String customerId,
+    String customerName, {
+    List<Map<String, dynamic>> salesTeam = const [],
+  }) {
+    final id = customerId.trim();
+    if (id.isEmpty) return;
+    final name = customerName.trim().isEmpty ? id : customerName.trim();
+    final index = _customerOptions.indexWhere((customer) => customer.id == id);
+    if (index >= 0) {
+      final current = _customerOptions[index];
+      if (current.name.trim().isEmpty || current.name.trim() == id) {
+        _customerOptions = [
+          for (var i = 0; i < _customerOptions.length; i++)
+            if (i == index)
+              _CustomerOption(
+                id: id,
+                name: name,
+                salesTeam: salesTeam.isNotEmpty ? salesTeam : current.salesTeam,
+              )
+            else
+              _customerOptions[i],
+        ];
+      }
+      return;
+    }
+    _customerOptions = [
+      _CustomerOption(id: id, name: name, salesTeam: salesTeam),
+      ..._customerOptions,
+    ];
+  }
+
+  void _ensureOrderItemOptions(SalesOrder order) {
+    final byCode = {for (final item in _itemOptions) item.code: item};
+    for (final item in order.items) {
+      final code = item.itemCode.trim();
+      if (code.isEmpty || byCode.containsKey(code)) continue;
+      byCode[code] = _ItemOption(
+        code: code,
+        name: item.itemName.trim().isEmpty ? code : item.itemName.trim(),
+      );
+    }
+    _itemOptions = byCode.values.toList();
+  }
+
+  Future<void> _ensureEditingCustomer(SalesOrder order) async {
+    final customerId = order.customerId.trim();
+    if (customerId.isEmpty) return;
+    var customerName = order.customer.trim();
+    var salesTeam = const <Map<String, dynamic>>[];
+    if (customerName.isEmpty ||
+        customerName == customerId ||
+        customerName == 'Unknown Customer') {
+      try {
+        final doc = await context.read<SalesOrderState>().frappeService
+            .fetchDocument('Customer', customerId);
+        customerName = doc['customer_name']?.toString().trim() ?? customerName;
+        final team = doc['sales_team'];
+        if (team is List) {
+          salesTeam = team
+              .whereType<Map>()
+              .map((row) => Map<String, dynamic>.from(row))
+              .toList();
+        }
+      } catch (_) {}
+    }
+    if (!mounted || _customerId != customerId) return;
+    setState(() {
+      _ensureCustomerOption(customerId, customerName, salesTeam: salesTeam);
+      _syncCustomerDisplay();
+    });
+  }
+
   void _clearCustomer() {
     setState(() {
+      _customerId = '';
       _customerCtrl.clear();
       _customerError = null;
       _customerInsight = null;
@@ -348,8 +429,9 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
 
   void _applyCustomerSelection(String customerId) {
     final appState = context.read<SalesOrderState>();
-    _customerCtrl.text = customerId;
+    _customerId = customerId;
     final customer = _selectedCustomerOption();
+    _syncCustomerDisplay();
     if (appState.mobileAccess.isSalesUser) {
       _selectedSalesPerson = appState.currentSalesPerson;
     } else {
@@ -371,7 +453,7 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
         'Customer',
         customerId,
       );
-      if (!mounted || _customerCtrl.text.trim() != customerId) return;
+      if (!mounted || _customerId != customerId) return;
 
       String resolveDefault({
         required List<String> fields,
@@ -529,7 +611,7 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
         orderBy: 'name asc',
         limit: 100,
       );
-      if (!mounted || _customerCtrl.text.trim() != customer) return;
+      if (!mounted || _customerId != customer) return;
 
       final options = <_ShippingAddressOption>[];
       for (final row in rows) {
@@ -582,9 +664,9 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
         _selectedShippingAddressName = selected;
       });
     } catch (_) {
-      if (!mounted || _customerCtrl.text.trim() != customer) return;
+      if (!mounted || _customerId != customer) return;
     } finally {
-      if (mounted && _customerCtrl.text.trim() == customer) {
+      if (mounted && _customerId == customer) {
         setState(() => _loadingShippingAddresses = false);
       }
     }
@@ -1019,7 +1101,7 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
   }
 
   Future<void> _loadCustomerInsight({bool repriceItems = true}) async {
-    final customer = _customerCtrl.text.trim();
+    final customer = _customerId.trim();
     if (customer.isEmpty) return;
     setState(() {
       _isLoadingCustomerInsight = true;
@@ -1062,7 +1144,7 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
       final controller = row?.qtyController ?? _qtyCtrl;
       return [
         itemCode,
-        _customerCtrl.text.trim(),
+        _customerId.trim(),
         _activeCompany(),
         _selectedPriceList ?? '',
         _selectedCurrency ?? '',
@@ -1078,7 +1160,7 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
       final insight = await _withTransientRetry(
         () => context.read<SalesOrderState>().fetchItemSalesInsight(
           itemCode,
-          customer: _customerCtrl.text.trim(),
+          customer: _customerId.trim(),
           company: _activeCompany(),
           priceList: _selectedPriceList,
           currency: _selectedCurrency,
@@ -1173,7 +1255,10 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
       imageQuality: 75,
       maxWidth: 1600,
     );
-    if (photo != null && mounted) setState(() => _photos.add(photo));
+    if (photo == null || !mounted) return;
+    final allowed = await UploadLimits.keepAllowed(context, [photo]);
+    if (allowed.isEmpty || !mounted) return;
+    setState(() => _photos.add(allowed.first));
   }
 
   Future<void> _pickPdf() async {
@@ -1186,11 +1271,15 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
     final name = file?.name.trim().isNotEmpty == true
         ? file!.name.trim()
         : path.split(RegExp(r'[\\/]')).last;
-    setState(() => _photos.add(XFile(path, name: name)));
+    final allowed = await UploadLimits.keepAllowed(context, [
+      XFile(path, name: name),
+    ]);
+    if (allowed.isEmpty || !mounted) return;
+    setState(() => _photos.add(allowed.first));
   }
 
   void _showCustomerHistory() {
-    final customer = _customerCtrl.text.trim();
+    final customer = _customerId.trim();
     if (customer.isEmpty) return;
     showModalBottomSheet<void>(
       context: context,
@@ -1688,7 +1777,14 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
           .toList();
     }
     if (mounted) {
-      setState(() => _customerOptions = mapped);
+      setState(() {
+        _customerOptions = mapped;
+        _ensureCustomerOption(
+          _customerId,
+          _selectedCustomerOption()?.name ?? _customerCtrl.text,
+        );
+        _syncCustomerDisplay();
+      });
     }
     return _salesScopedCustomerOptions().take(30).toList();
   }
@@ -1708,7 +1804,7 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
   }
 
   _CustomerOption? _selectedCustomerOption() {
-    final id = _customerCtrl.text.trim();
+    final id = _customerId.trim();
     for (final customer in _customerOptions) {
       if (customer.id == id) return customer;
     }
@@ -1718,7 +1814,7 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
   String _selectedCustomerName() {
     final customer = _selectedCustomerOption();
     final name = customer?.name.trim() ?? '';
-    final id = _customerCtrl.text.trim();
+    final id = _customerId.trim();
     if (name.isEmpty || name == id) return '';
     return name;
   }
@@ -1919,7 +2015,7 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
                                 itemBuilder: (context, index) {
                                   final customer = customers[index];
                                   final selected =
-                                      customer.id == _customerCtrl.text.trim();
+                                      customer.id == _customerId.trim();
                                   return Material(
                                     color: selected
                                         ? AppColors.softGreen
@@ -2124,19 +2220,10 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
                     created['name']?.toString() ?? nameCtrl.text.trim();
                 if (!mounted || !sheetContext.mounted) return;
                 setState(() {
-                  _customerCtrl.text = customerId;
+                  _customerId = customerId;
+                  _ensureCustomerOption(customerId, nameCtrl.text.trim());
+                  _syncCustomerDisplay();
                   _customerError = null;
-                  if (!_customerOptions.any(
-                    (customer) => customer.id == customerId,
-                  )) {
-                    _customerOptions = [
-                      _CustomerOption(
-                        id: customerId,
-                        name: nameCtrl.text.trim(),
-                      ),
-                      ..._customerOptions,
-                    ];
-                  }
                 });
                 setSheetState(() => isCreatingCustomer = false);
                 sheetOpen = false;
@@ -2398,7 +2485,7 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
       if (widget.isEditMode) {
         savedOrder = await appState.updateSalesOrder(
           orderId: widget.editOrderId!,
-          customer: _customerCtrl.text.trim(),
+          customer: _customerId.trim(),
           items: items,
           warehouse: _selectedWarehouse,
           costCenter: _selectedCenter,
@@ -2418,7 +2505,7 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
         );
       } else {
         savedOrder = await appState.createSalesOrder(
-          customer: _customerCtrl.text.trim(),
+          customer: _customerId.trim(),
           items: items,
           warehouse: _selectedWarehouse,
           series: _selectedSeries,
@@ -2586,6 +2673,9 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
 
     try {
       final selectorErrors = <String>[];
+      final editingOrderFuture = widget.isEditMode
+          ? appState.loadSalesOrderDetail(widget.editOrderId!)
+          : null;
       final seriesFuture = _loadSelector<List<String>>(
         label: 'Series Sales Order',
         load: () => _fetchSalesOrderSeriesOptions(appState),
@@ -2679,13 +2769,15 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
           .catchError((_) => <String, dynamic>{});
       final salesCustomersFuture = _loadSelector<List<SalesCustomerOption>>(
         label: 'Customer / Sales Team',
-        load: () => appState.fetchSalesCustomers(forceRefresh: forceRefresh),
+        load: () => forceRefresh
+            ? appState.fetchSalesCustomers(forceRefresh: true)
+            : appState.searchSalesCustomers(''),
         fallback: const [],
         errors: selectorErrors,
       );
       final itemDataFuture = _loadSelector<List<Map<String, dynamic>>>(
         label: 'Item',
-        load: () => appState.fetchSellableItems(limit: 200),
+        load: () => appState.fetchSellableItems(limit: 40),
         fallback: const [],
         errors: selectorErrors,
       );
@@ -2869,13 +2961,13 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
         _priceListCurrency ??= _selectedCurrency;
       });
       if (widget.isEditMode) {
-        final editingOrder = await appState.loadSalesOrderDetail(
-          widget.editOrderId!,
-        );
+        final editingOrder = await editingOrderFuture!;
         if (!mounted) return;
         _applyOrderToForm(editingOrder, keepCurrentDates: false);
+        await _ensureEditingCustomer(editingOrder);
       } else if (widget.isDuplicateMode) {
         _applyOrderToForm(widget.duplicateFrom!, keepCurrentDates: true);
+        await _ensureEditingCustomer(widget.duplicateFrom!);
       }
     } catch (error) {
       if (!mounted) return;
@@ -2918,7 +3010,10 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
       _additionalItems.add(row);
     }
     setState(() {
-      _customerCtrl.text = order.customerId;
+      _customerId = order.customerId;
+      _ensureCustomerOption(order.customerId, order.customer);
+      _ensureOrderItemOptions(order);
+      _syncCustomerDisplay();
       _selectedCurrency = order.currency.isNotEmpty
           ? order.currency
           : _selectedCurrency;
@@ -3565,7 +3660,7 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
                           ),
                           suffixIcon: _isCustomerLocked
                               ? const Icon(Icons.lock_outline_rounded)
-                              : _customerCtrl.text.isNotEmpty
+                              : _customerId.isNotEmpty
                               ? IconButton(
                                   tooltip: 'Bersihkan Customer',
                                   onPressed: _clearCustomer,
@@ -3574,42 +3669,10 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
                               : const Icon(Icons.search_rounded),
                           errorText: _customerError,
                         ),
-                        validator: (v) => (v == null || v.trim().isEmpty)
+                        validator: (_) => _customerId.trim().isEmpty
                             ? 'Customer wajib diisi'
                             : null,
                       ),
-                      if (_selectedCustomerName().isNotEmpty) ...[
-                        const SizedBox(height: 12),
-                        TextFormField(
-                          key: ValueKey(
-                            'customer_name_${_customerCtrl.text.trim()}',
-                          ),
-                          initialValue: _selectedCustomerName(),
-                          readOnly: true,
-                          decoration: InputDecoration(
-                            labelText: 'Customer Name',
-                            filled: true,
-                            fillColor: AppColors.background,
-                            prefixIcon: const Icon(Icons.storefront_outlined),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(10),
-                              borderSide: BorderSide(
-                                color: AppColors.primary.withValues(alpha: 0.2),
-                              ),
-                            ),
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 12,
-                            ),
-                            enabledBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(10),
-                              borderSide: BorderSide(
-                                color: AppColors.primary.withValues(alpha: 0.2),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
                       const SizedBox(height: 12),
                       TextFormField(
                         controller: _poNoCtrl,
@@ -4205,7 +4268,7 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
                 const SizedBox(height: 16),
 
                 _ShippingAddressCard(
-                  customerSelected: _customerCtrl.text.trim().isNotEmpty,
+                  customerSelected: _customerId.trim().isNotEmpty,
                   loading: _loadingShippingAddresses,
                   options: _shippingAddressOptions,
                   selectedName: _selectedShippingAddressName,
@@ -5018,7 +5081,7 @@ class _AttachmentCard extends StatelessWidget {
           const Padding(
             padding: EdgeInsets.only(top: 4),
             child: Text(
-              'Foto dan PDF masuk ke panel Attachments setelah Sales Order berhasil disimpan.',
+              'Foto dan PDF masuk ke panel Attachments setelah Sales Order berhasil disimpan. ${UploadLimits.attachmentHint}',
               style: TextStyle(fontSize: 11, color: AppColors.slate),
             ),
           ),

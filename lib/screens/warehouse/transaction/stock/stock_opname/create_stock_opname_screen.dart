@@ -69,11 +69,21 @@ class _CreateStockOpnameScreenState extends State<CreateStockOpnameScreen> {
       _error = null;
     });
     try {
+      final existing = widget.existingName?.trim() ?? '';
       await stock.ensureWarehousesLoaded(
         forceRefresh: stock.warehouses.isEmpty,
       );
-      final series = await _api.fetchNamingSeries();
-      final groups = await _api.searchItemGroups('');
+      final loaded = await Future.wait([
+        _api.fetchNamingSeries(),
+        _api.searchItemGroups(''),
+        if (existing.isNotEmpty)
+          _api.fetchDetail(existing)
+        else
+          Future<Map<String, dynamic>?>.value(null),
+      ]);
+      final series = loaded[0] as List<String>;
+      final groups = loaded[1] as List<String>;
+      final existingDoc = loaded[2] as Map<String, dynamic>?;
       if (!mounted) return;
       setState(() {
         _warehouses = _leafWarehouses(stock.warehouses);
@@ -86,8 +96,9 @@ class _CreateStockOpnameScreenState extends State<CreateStockOpnameScreen> {
           stock.stockCompanies.map((entry) => entry.key),
         );
       });
-      final existing = widget.existingName?.trim() ?? '';
-      if (existing.isNotEmpty) await _loadExisting(existing);
+      if (existing.isNotEmpty) {
+        await _loadExisting(existing, document: existingDoc);
+      }
     } catch (error) {
       if (!mounted) return;
       setState(
@@ -113,8 +124,11 @@ class _CreateStockOpnameScreenState extends State<CreateStockOpnameScreen> {
     return _warehouses.where((row) => row.company == company).toList();
   }
 
-  Future<void> _loadExisting(String name) async {
-    final doc = await _api.fetchDetail(name);
+  Future<void> _loadExisting(
+    String name, {
+    Map<String, dynamic>? document,
+  }) async {
+    final doc = document ?? await _api.fetchDetail(name);
     if (!mounted) return;
     _applying = true;
     final parsedDate = DateTime.tryParse(doc['posting_date']?.toString() ?? '');

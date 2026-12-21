@@ -78,11 +78,14 @@ class _CreateStockReconciliationScreenState
             ..sort((a, b) => a.name.compareTo(b.name));
       final companies = state.stockCompanies.map((entry) => entry.key);
       _company ??= state.preferredCompany(companies);
-      final items = await _fetchItems();
-      final series = await state.appState.fetchNamingSeries(
-        'Stock Reconciliation',
-      );
-      final purposes = await _fetchSelectOptions('purpose');
+      final loaded = await Future.wait([
+        _fetchItems(),
+        state.appState.fetchNamingSeries('Stock Reconciliation'),
+        _fetchSelectOptions('purpose'),
+      ]);
+      final items = loaded[0] as List<ErpItemOption>;
+      final series = loaded[1] as List<String>;
+      final purposes = loaded[2] as List<String>;
       if (!mounted) return;
       setState(() {
         _warehouses = warehouses;

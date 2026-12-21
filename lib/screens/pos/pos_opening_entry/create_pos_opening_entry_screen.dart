@@ -73,14 +73,22 @@ class _CreatePosOpeningEntryScreenState
     });
     try {
       final state = context.read<PosState>();
-      final profiles = await state.fetchSelectableProfileNames();
-      final companies = await state.fetchCompanyOptions();
-      final modes = await state.fetchNames(
-        'Mode of Payment',
-        filters: const [
-          ['enabled', '=', 1],
-        ],
-      );
+      final existingFuture = _isEditing
+          ? state.loadOpeningDocument(widget.editName!.trim())
+          : null;
+      final loaded = await Future.wait([
+        state.fetchSelectableProfileNames(),
+        state.fetchCompanyOptions(),
+        state.fetchNames(
+          'Mode of Payment',
+          filters: const [
+            ['enabled', '=', 1],
+          ],
+        ),
+      ]);
+      final profiles = loaded[0] as List<String>;
+      final companies = loaded[1] as List<String>;
+      final modes = loaded[2] as List<String>;
       if (!mounted) return;
 
       final cashier = state.currentUser?.trim() ?? '';
@@ -102,7 +110,10 @@ class _CreatePosOpeningEntryScreenState
         await _applyPosProfile(initialProfile);
       }
       if (_isEditing) {
-        await _loadExisting(widget.editName!.trim());
+        await _loadExisting(
+          widget.editName!.trim(),
+          document: await existingFuture,
+        );
       }
     } catch (error) {
       if (mounted) {
@@ -113,9 +124,12 @@ class _CreatePosOpeningEntryScreenState
     }
   }
 
-  Future<void> _loadExisting(String name) async {
+  Future<void> _loadExisting(
+    String name, {
+    Map<String, dynamic>? document,
+  }) async {
     final state = context.read<PosState>();
-    final doc = await state.loadOpeningDocument(name);
+    final doc = document ?? await state.loadOpeningDocument(name);
     if (!mounted) return;
 
     final profile = doc['pos_profile']?.toString().trim() ?? '';

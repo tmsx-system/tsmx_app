@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../state/profile/profile_state.dart';
 import '../../theme/app_colors.dart';
+import '../../utils/upload_limits.dart';
 import '../../widgets/responsive/responsive_layout.dart';
 import '../auth/login_screen.dart';
 import '../settings/bluetooth_printer_screen.dart';
@@ -114,7 +115,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                 ),
                 const SizedBox(height: 6),
                 const Text(
-                  'Pilih foto yang jelas agar akun mudah dikenali.',
+                  'Pilih foto yang jelas agar akun mudah dikenali. ${UploadLimits.photoHint}',
                   style: TextStyle(color: AppColors.slate),
                 ),
                 const SizedBox(height: 16),
@@ -143,12 +144,14 @@ class _ProfileScreenState extends State<ProfileScreen>
       maxWidth: 1200,
     );
     if (photo == null || !mounted) return;
+    final allowed = await UploadLimits.keepAllowed(context, [photo]);
+    if (allowed.isEmpty || !mounted) return;
 
     setState(() => _uploadingImage = true);
     try {
       final imageUrl = await context
           .read<ProfileState>()
-          .uploadCurrentUserImage(photo.path);
+          .uploadCurrentUserImage(allowed.first.path);
       if (!mounted) return;
       setState(() => _userProfile = {..._userProfile, 'user_image': imageUrl});
       _showMessage('Foto profil berhasil diperbarui.');

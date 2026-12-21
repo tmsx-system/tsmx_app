@@ -8,6 +8,7 @@ import '../../models/sales_workspace.dart';
 import '../../services/employee_checkin_location_service.dart';
 import '../../state/visits/visit_state.dart';
 import '../../theme/app_colors.dart';
+import '../../utils/upload_limits.dart';
 import '../../widgets/erp/erp_empty_state.dart';
 import '../../widgets/erp/erp_error_box.dart';
 import '../../widgets/erp/erp_section_widgets.dart';
@@ -195,9 +196,10 @@ class _AttendanceTabState extends State<AttendanceTab> {
       imageQuality: 70,
       maxWidth: 1280,
     );
-    if (image != null && mounted) {
-      setState(() => photo = image);
-    }
+    if (image == null || !mounted) return;
+    final allowed = await UploadLimits.keepAllowed(context, [image]);
+    if (allowed.isEmpty || !mounted) return;
+    setState(() => photo = allowed.first);
   }
 
   Future<void> _runAction(Future<void> Function() action) async {
@@ -444,6 +446,15 @@ class _AttendanceTabState extends State<AttendanceTab> {
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            UploadLimits.photoHint,
+            style: TextStyle(
+              color: AppColors.slate,
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+            ),
           ),
           if (photo != null) ...[
             const SizedBox(height: 10),

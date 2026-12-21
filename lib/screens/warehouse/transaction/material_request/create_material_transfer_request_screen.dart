@@ -82,19 +82,33 @@ class _CreateMaterialTransferRequestScreenState
           .toList();
       final companies = state.stockCompanies.map((entry) => entry.key).toList();
       _company = state.preferredCompany(companies);
-      final series = await state.appState.fetchNamingSeries('Material Request');
-      final items = await _searchItems('');
-      var priceLists = const <ErpItemOption>[];
-      if (widget.purposeInfo.showPrice) {
-        try {
-          priceLists = await _searchPriceLists();
-        } catch (_) {
-          priceLists = const [
-            ErpItemOption(id: 'Standard Buying', label: 'Standard Buying'),
-          ];
-        }
+      final existingName = widget.existingName?.trim() ?? '';
+      final loaded = await Future.wait([
+        state.appState.fetchNamingSeries('Material Request'),
+        _searchItems(''),
+        if (widget.purposeInfo.showPrice)
+          _searchPriceLists().catchError(
+            (_) => const <ErpItemOption>[
+              ErpItemOption(id: 'Standard Buying', label: 'Standard Buying'),
+            ],
+          )
+        else
+          Future<List<ErpItemOption>>.value(const []),
+        if (existingName.isNotEmpty)
+          state.frappeService.fetchDocument('Material Request', existingName)
+        else
+          Future<Map<String, dynamic>?>.value(null),
+      ]);
+      final series = loaded[0] as List<String>;
+      final items = loaded[1] as List<ErpItemOption>;
+      var priceLists = loaded[2] as List<ErpItemOption>;
+      final existingDoc = loaded[3] as Map<String, dynamic>?;
+      if (widget.purposeInfo.showPrice && priceLists.isEmpty) {
+        priceLists = const [
+          ErpItemOption(id: 'Standard Buying', label: 'Standard Buying'),
+        ];
       }
-      await _applyExisting(state, items);
+      await _applyExisting(state, items, document: existingDoc);
       if (!mounted) return;
       setState(() {
         _warehouses = warehouses;
@@ -129,11 +143,14 @@ class _CreateMaterialTransferRequestScreenState
 
   Future<void> _applyExisting(
     WarehouseStockState state,
-    List<ErpItemOption> items,
-  ) async {
+    List<ErpItemOption> items, {
+    Map<String, dynamic>? document,
+  }) async {
     final name = widget.existingName?.trim() ?? '';
     if (name.isEmpty) return;
-    final doc = await state.frappeService.fetchDocument('Material Request', name);
+    final doc =
+        document ??
+        await state.frappeService.fetchDocument('Material Request', name);
     final request = MaterialRequest.fromJson(doc);
     _company = request.company.isEmpty ? _company : request.company;
     _sourceWarehouse = request.sourceWarehouse.isEmpty

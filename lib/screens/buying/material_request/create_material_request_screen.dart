@@ -105,8 +105,12 @@ class _CreateMaterialRequestScreenState
       if (appState.buyingCompanies.isEmpty) {
         await appState.loadBuyingFilterOptions();
       }
-      final series = await appState.fetchNamingSeries('Material Request');
-      final items = await _options(appState, 'Item', 'item_name');
+      final loaded = await Future.wait([
+        appState.fetchNamingSeries('Material Request'),
+        _options(appState, 'Item', 'item_name'),
+      ]);
+      final series = loaded[0] as List<String>;
+      final items = loaded[1] as List<_Option>;
       final companies = appState.buyingCompanies.isNotEmpty
           ? appState.buyingCompanies
           : await _names(appState, 'Company');

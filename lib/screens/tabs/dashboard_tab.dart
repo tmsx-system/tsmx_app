@@ -8,6 +8,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../state/dashboard/dashboard_state.dart';
 import '../../state/todo/todo_state.dart';
 import '../../theme/app_colors.dart';
+import '../../utils/upload_limits.dart';
 import '../../widgets/dashboard/dashboard_module_launcher.dart';
 import '../../widgets/erp/erp_workflow_helper.dart';
 import '../../widgets/responsive/responsive_layout.dart';
@@ -312,6 +313,16 @@ class _DashboardGreetingCardState extends State<_DashboardGreetingCard> {
                       ),
                     ),
             ),
+            const SizedBox(height: 8),
+            const Text(
+              UploadLimits.photoHint,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: AppColors.slate,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
           ],
         ],
       ),
@@ -370,13 +381,19 @@ class _DashboardGreetingCardState extends State<_DashboardGreetingCard> {
     }
     if (!context.mounted) return;
 
-    final photo = await ImagePicker().pickImage(
+    var photo = await ImagePicker().pickImage(
       source: ImageSource.camera,
       preferredCameraDevice: CameraDevice.front,
       imageQuality: 75,
       maxWidth: 1280,
     );
     if (!context.mounted) return;
+    if (photo != null) {
+      final allowed = await UploadLimits.keepAllowed(context, [photo]);
+      if (!context.mounted) return;
+      if (allowed.isEmpty) return;
+      photo = allowed.first;
+    }
     if (photo == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(

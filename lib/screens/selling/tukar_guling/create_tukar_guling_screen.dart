@@ -8,6 +8,7 @@ import '../../../models/tukar_guling.dart';
 import '../../../state/selling/tukar_guling_state.dart';
 import '../../../theme/app_colors.dart';
 import '../../../utils/erp_error_message.dart';
+import '../../../utils/upload_limits.dart';
 import '../../../widgets/erp/erp_item_autocomplete_field.dart';
 import '../shared/sales_attachment_card.dart';
 import '../shared/sales_ui.dart';
@@ -158,8 +159,14 @@ class _CreateTukarGulingScreenState extends State<CreateTukarGulingScreen> {
   }
 
   Future<void> _applyExisting(TukarGulingState state, String name) async {
-    final meta = await state.resolveMeta();
-    final doc = await state.fetchDetail(name);
+    final loaded = await Future.wait<Object>([
+      state.resolveMeta(),
+      state.fetchDetail(name),
+      state.fetchAttachments(name).catchError((_) => <Map<String, dynamic>>[]),
+    ]);
+    final meta = loaded[0] as dynamic;
+    final doc = loaded[1] as Map<String, dynamic>;
+    final files = loaded[2] as List<Map<String, dynamic>>;
     _series = doc['naming_series']?.toString().trim() ?? _series;
     _company = doc['company']?.toString().trim() ?? _company;
     _customer = doc['customer']?.toString().trim() ?? _customer;
@@ -182,19 +189,14 @@ class _CreateTukarGulingScreenState extends State<CreateTukarGulingScreen> {
         '';
     _stockEntry = doc['stock_entry']?.toString().trim();
     _keteranganCtrl.text = doc['keterangan']?.toString() ?? '';
-    try {
-      final files = await state.fetchAttachments(name);
-      _existingAttachmentNames = [
-        for (final row in files)
-          () {
-            final fileName = row['file_name']?.toString().trim() ?? '';
-            if (fileName.isNotEmpty) return fileName;
-            return row['name']?.toString().trim() ?? '';
-          }(),
-      ].where((item) => item.isNotEmpty).toList();
-    } catch (_) {
-      _existingAttachmentNames = const [];
-    }
+    _existingAttachmentNames = [
+      for (final row in files)
+        () {
+          final fileName = row['file_name']?.toString().trim() ?? '';
+          if (fileName.isNotEmpty) return fileName;
+          return row['name']?.toString().trim() ?? '';
+        }(),
+    ].where((item) => item.isNotEmpty).toList();
     final parsed = DateTime.tryParse(doc['posting_date']?.toString() ?? '');
     if (parsed != null) {
       _postingDate = DateTime(parsed.year, parsed.month, parsed.day);
@@ -356,7 +358,10 @@ class _CreateTukarGulingScreenState extends State<CreateTukarGulingScreen> {
       imageQuality: 75,
       maxWidth: 1600,
     );
-    if (photo != null && mounted) setState(() => _photos.add(photo));
+    if (photo == null || !mounted) return;
+    final allowed = await UploadLimits.keepAllowed(context, [photo]);
+    if (allowed.isEmpty || !mounted) return;
+    setState(() => _photos.add(allowed.first));
   }
 
   Future<void> _pickGallery() async {
@@ -364,9 +369,10 @@ class _CreateTukarGulingScreenState extends State<CreateTukarGulingScreen> {
       imageQuality: 75,
       maxWidth: 1600,
     );
-    if (photos.isNotEmpty && mounted) {
-      setState(() => _photos.addAll(photos));
-    }
+    if (photos.isEmpty || !mounted) return;
+    final allowed = await UploadLimits.keepAllowed(context, photos);
+    if (allowed.isEmpty || !mounted) return;
+    setState(() => _photos.addAll(allowed));
   }
 
   Future<int> _uploadPhotos(TukarGulingState state, String name) async {

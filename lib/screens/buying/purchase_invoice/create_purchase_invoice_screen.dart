@@ -122,13 +122,14 @@ class _CreatePurchaseInvoiceScreenState
     try {
       final appState = context.read<PurchaseInvoiceState>();
       if (appState.warehouses.isEmpty) await appState.refreshWarehouses();
-      final series = await appState.fetchNamingSeries('Purchase Invoice');
-      final suppliers = await _fetchOptions(
-        appState,
-        'Supplier',
-        'supplier_name',
-      );
-      final items = await _fetchOptions(appState, 'Item', 'item_name');
+      final loaded = await Future.wait([
+        appState.fetchNamingSeries('Purchase Invoice'),
+        _fetchOptions(appState, 'Supplier', 'supplier_name'),
+        _fetchOptions(appState, 'Item', 'item_name'),
+      ]);
+      final series = loaded[0] as List<String>;
+      final suppliers = loaded[1] as List<_Option>;
+      final items = loaded[2] as List<_Option>;
       final warehouses =
           appState.warehouses
               .where(

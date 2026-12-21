@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
+import '../../../../../models/stock_entry.dart';
 import '../../../../../models/warehouse_info.dart';
 import '../../../../../state/warehouse/warehouse_stock_state.dart';
 import '../../../../../theme/app_colors.dart';
@@ -97,6 +98,9 @@ class _CreateStockEntryScreenState extends State<CreateStockEntryScreen> {
       _error = null;
     });
     try {
+      final existingFuture = _isEdit
+          ? state.fetchStockEntryDetail(widget.existingName!.trim())
+          : null;
       var warehouses = await state.fetchFreshWarehouses();
       warehouses = warehouses
           .where((row) => !row.isGroup && row.isDisabled != true)
@@ -107,7 +111,7 @@ class _CreateStockEntryScreenState extends State<CreateStockEntryScreen> {
         );
       }
       if (_isEdit) {
-        await _applyExisting(state);
+        await _applyExisting(state, detail: await existingFuture);
       }
       _company = _resolveCompany(state, warehouses);
       bool matchesCompany(WarehouseInfo row) =>
@@ -126,8 +130,12 @@ class _CreateStockEntryScreenState extends State<CreateStockEntryScreen> {
         row.sourceWarehouse ??= _sourceWarehouse;
         row.targetWarehouse ??= _targetWarehouse;
       }
-      final options = await _fetchItems();
-      final series = await state.appState.fetchNamingSeries('Stock Entry');
+      final loaded = await Future.wait([
+        _fetchItems(),
+        state.appState.fetchNamingSeries('Stock Entry'),
+      ]);
+      final options = loaded[0] as List<ErpItemOption>;
+      final series = loaded[1] as List<String>;
       if (!mounted) return;
       final mergedOptions = [...options];
       for (final row in _rows) {
@@ -160,10 +168,13 @@ class _CreateStockEntryScreenState extends State<CreateStockEntryScreen> {
     }
   }
 
-  Future<void> _applyExisting(WarehouseStockState state) async {
+  Future<void> _applyExisting(
+    WarehouseStockState state, {
+    StockEntryDetail? detail,
+  }) async {
     final name = widget.existingName?.trim() ?? '';
     if (name.isEmpty) return;
-    final detail = await state.fetchStockEntryDetail(name);
+    detail ??= await state.fetchStockEntryDetail(name);
     _company = _normalized(detail.company) ?? _company;
     _sourceWarehouse = _normalized(detail.fromWarehouse) ?? _sourceWarehouse;
     _targetWarehouse = _normalized(detail.toWarehouse) ?? _targetWarehouse;

@@ -56,12 +56,17 @@ class _CreateSpgDailyReportScreenState
     try {
       final state = context.read<SpgState>();
       final selectsEmployee = !state.mobileAccess.isSpg;
+      final existingName = widget.existingName?.trim() ?? '';
       final results = await Future.wait([
         selectsEmployee
             ? Future.value(const <SpgCustomerOption>[])
             : _customersFor(state, ''),
         if (selectsEmployee)
           state.fetchSpgEmployeeChoices(onDate: _reportDate),
+        if (existingName.isNotEmpty)
+          state.fetchSpgDailyReportDetail(existingName)
+        else
+          Future<Map<String, dynamic>?>.value(null),
       ]);
       if (!mounted) return;
       setState(() {
@@ -70,7 +75,10 @@ class _CreateSpgDailyReportScreenState
             ? results[1] as List<Map<String, dynamic>>
             : const <Map<String, dynamic>>[];
       });
-      await _applyExisting(state);
+      final existingDoc = selectsEmployee
+          ? results[2] as Map<String, dynamic>?
+          : results[1] as Map<String, dynamic>?;
+      await _applyExisting(state, document: existingDoc);
     } catch (error) {
       if (mounted) {
         setState(() => _error = captureErpError(context, error));
@@ -80,10 +88,13 @@ class _CreateSpgDailyReportScreenState
     }
   }
 
-  Future<void> _applyExisting(SpgState state) async {
+  Future<void> _applyExisting(
+    SpgState state, {
+    Map<String, dynamic>? document,
+  }) async {
     final name = widget.existingName?.trim() ?? '';
     if (name.isEmpty) return;
-    final doc = await state.fetchSpgDailyReportDetail(name);
+    final doc = document ?? await state.fetchSpgDailyReportDetail(name);
     final docstatus = int.tryParse(doc['docstatus']?.toString() ?? '') ?? 0;
     if (docstatus != 0) {
       throw Exception('Report yang sudah Submit tidak bisa diedit.');

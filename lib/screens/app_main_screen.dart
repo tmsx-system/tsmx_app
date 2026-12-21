@@ -47,7 +47,8 @@ class AppMainScreen extends StatefulWidget {
   State<AppMainScreen> createState() => _AppMainScreenState();
 }
 
-class _AppMainScreenState extends State<AppMainScreen> {
+class _AppMainScreenState extends State<AppMainScreen>
+    with WidgetsBindingObserver {
   static const _profileTabKey = 'profile';
   static const _attendanceTabKey = 'attendance';
 
@@ -63,6 +64,7 @@ class _AppMainScreenState extends State<AppMainScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _notificationTapSub = NativeNotificationService.instance.notificationTaps
@@ -77,8 +79,16 @@ class _AppMainScreenState extends State<AppMainScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _notificationTapSub?.cancel();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(context.read<AuthState>().enforceSessionLimit());
+    }
   }
 
   int _totalTodoCount(TodoState state) => state.approvalTodoCount;

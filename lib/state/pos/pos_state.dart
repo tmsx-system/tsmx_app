@@ -988,7 +988,7 @@ class PosState extends AppStateProxyNotifier {
 
   Future<List<Map<String, dynamic>>> fetchCustomerOptions({
     String query = '',
-    int limit = 2000,
+    int limit = 40,
   }) {
     final q = query.trim();
     return fetchLinkOptions(
