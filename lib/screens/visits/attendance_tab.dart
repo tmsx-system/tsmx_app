@@ -193,8 +193,6 @@ class _AttendanceTabState extends State<AttendanceTab> {
     final image = await picker.pickImage(
       source: ImageSource.camera,
       preferredCameraDevice: cameraDevice,
-      imageQuality: 70,
-      maxWidth: 1280,
     );
     if (image == null || !mounted) return;
     final allowed = await UploadLimits.keepAllowed(context, [image]);

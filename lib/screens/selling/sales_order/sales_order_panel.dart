@@ -5,6 +5,7 @@ import '../../../models/sales_order.dart';
 import '../../../state/selling/sales_order_state.dart';
 import '../../../state/selling/selling_summary_state.dart';
 import '../../../theme/app_colors.dart';
+import '../../../utils/document_edit_guard.dart';
 import '../../../utils/erp_doc_utils.dart';
 import '../../../utils/erp_share_file.dart';
 import '../../../widgets/erp/document_trend_card.dart';
@@ -311,7 +312,12 @@ class _SalesOrderPanelState extends State<SalesOrderPanel> {
       await SalesOrderDetailPage.open(
         context,
         orderId: order.id,
-        canEdit: isDocDraft(order.docStatus) && _canWriteSalesOrder,
+        canEdit:
+            canEditDraftDocument(
+              docStatus: order.docStatus,
+              workflowState: order.workflowState,
+            ) &&
+            _canWriteSalesOrder,
         canPrint: _canPrintSalesOrder,
         onDuplicate: (detail) => _duplicateSo(detail, closeSheet: true),
         onEdit: () => _editSo(order.id, closeSheet: true),
@@ -523,11 +529,16 @@ class _SalesOrderPanelState extends State<SalesOrderPanel> {
       return;
     }
     if (!mounted) return;
-    if (!isDocDraft(latest.docStatus)) {
+    if (!canEditDraftDocument(
+      docStatus: latest.docStatus,
+      workflowState: latest.workflowState,
+    )) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            '$id sudah ${docStatusLabel(latest.docStatus).toLowerCase()} di ERPNext, tidak bisa diedit.',
+            isDocDraft(latest.docStatus)
+                ? '$id sudah masuk approval, tidak bisa diedit.'
+                : '$id sudah ${docStatusLabel(latest.docStatus).toLowerCase()} di ERPNext, tidak bisa diedit.',
           ),
         ),
       );
@@ -708,7 +719,12 @@ class _SalesOrderPanelState extends State<SalesOrderPanel> {
                     onView: _isOpeningDetail
                         ? null
                         : () => unawaited(_openDetail(o)),
-                    onEdit: isDocDraft(o.docStatus) && _canWriteSalesOrder
+                    onEdit:
+                        canEditDraftDocument(
+                              docStatus: o.docStatus,
+                              workflowState: o.workflowState,
+                            ) &&
+                            _canWriteSalesOrder
                         ? () => _editSo(o.id)
                         : null,
                     onDuplicate: () => _duplicateSoFromList(o),

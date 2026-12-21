@@ -251,11 +251,7 @@ class _PurchaseReceiptPanelState extends State<PurchaseReceiptPanel> {
     );
     if (source == null) return;
 
-    final photo = await _picker.pickImage(
-      source: source,
-      imageQuality: 75,
-      maxWidth: 1600,
-    );
+    final photo = await _picker.pickImage(source: source);
     if (photo == null || !mounted) return;
     final allowed = await UploadLimits.keepAllowed(context, [photo]);
     if (allowed.isEmpty || !mounted) return;

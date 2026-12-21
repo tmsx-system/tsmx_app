@@ -49,6 +49,7 @@ class _CreatePosOpeningEntryScreenState
   bool _saving = false;
   bool _loadingProfile = false;
   String? _error;
+  String? _editSignature;
 
   bool get _isEditing => widget.editName?.trim().isNotEmpty == true;
 
@@ -114,6 +115,7 @@ class _CreatePosOpeningEntryScreenState
           widget.editName!.trim(),
           document: await existingFuture,
         );
+        _editSignature = _currentEditSignature();
       }
     } catch (error) {
       if (mounted) {
@@ -310,6 +312,19 @@ class _CreatePosOpeningEntryScreenState
     });
   }
 
+  String _currentEditSignature() {
+    return [
+      _posProfile ?? '',
+      _company ?? '',
+      _cashier ?? '',
+      _periodStart.toIso8601String(),
+      _postingDate.toIso8601String().split('T').first,
+      _setPostingDate.toString(),
+      for (final row in _balanceRows)
+        [row.modeOfPayment ?? '', row.amountCtrl.text.trim()].join('|'),
+    ].join('||');
+  }
+
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
     if (_posProfile == null || _company == null) {
@@ -364,6 +379,18 @@ class _CreatePosOpeningEntryScreenState
         'set_posting_date': _setPostingDate ? 1 : 0,
         'balance_details': balanceDetails,
       };
+      if (_isEditing && _editSignature == _currentEditSignature()) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Tidak ada perubahan. POS Opening Entry tidak di-update.',
+            ),
+          ),
+        );
+        Navigator.of(context).pop(false);
+        return;
+      }
       if (_isEditing) {
         await state.updateOpeningEntry(widget.editName!.trim(), payload);
       } else {

@@ -50,6 +50,7 @@ class _CreatePurchaseOrderScreenState extends State<CreatePurchaseOrderScreen> {
 
   bool _isLoadingSelectors = true;
   bool _isSaving = false;
+  String? _editSignature;
   String? _supplierError;
   String? _itemError;
 
@@ -513,6 +514,7 @@ class _CreatePurchaseOrderScreenState extends State<CreatePurchaseOrderScreen> {
         if (!mounted) return;
         _applyEditingOrder(editingOrder);
         await _ensureEditingSupplier(editingOrder);
+        _editSignature = _currentEditSignature();
       }
     } finally {
       if (mounted) {
@@ -669,6 +671,30 @@ class _CreatePurchaseOrderScreenState extends State<CreatePurchaseOrderScreen> {
     ];
   }
 
+  String _currentEditSignature() {
+    final itemCode =
+        _selectedItemCode ?? _itemTextController?.text.trim() ?? '';
+    final items = itemCode.isEmpty
+        ? const <Map<String, dynamic>>[]
+        : _buildItemsPayload(itemCode);
+    return [
+      _supplierId.trim(),
+      _selectedWarehouse ?? '',
+      _selectedCompany ?? '',
+      _selectedDate.toIso8601String().split('T').first,
+      _requiredByDate.toIso8601String().split('T').first,
+      _notedCtrl.text.trim(),
+      for (final item in items)
+        [
+          item['item_code'],
+          item['qty'],
+          item['rate'],
+          item['discount_amount'],
+          item['warehouse'],
+        ].join('|'),
+    ].join('||');
+  }
+
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
     if (_selectedSeries == null) return;
@@ -714,6 +740,17 @@ class _CreatePurchaseOrderScreenState extends State<CreatePurchaseOrderScreen> {
         throw Exception('Item code tidak boleh kosong');
       }
       final items = _buildItemsPayload(itemCode);
+
+      if (widget.isEditMode && _editSignature == _currentEditSignature()) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Tidak ada perubahan. Purchase Order tidak di-update.'),
+          ),
+        );
+        Navigator.of(context).pop(false);
+        return;
+      }
 
       if (widget.isEditMode) {
         await appState.updatePurchaseOrder(

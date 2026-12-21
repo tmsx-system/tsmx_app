@@ -374,8 +374,6 @@ class _DashboardGreetingCardState extends State<_DashboardGreetingCard> {
     var photo = await ImagePicker().pickImage(
       source: ImageSource.camera,
       preferredCameraDevice: CameraDevice.front,
-      imageQuality: 75,
-      maxWidth: 1280,
     );
     if (!context.mounted) return;
     if (photo != null) {

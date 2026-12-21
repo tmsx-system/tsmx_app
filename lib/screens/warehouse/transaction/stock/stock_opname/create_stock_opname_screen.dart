@@ -38,6 +38,7 @@ class _CreateStockOpnameScreenState extends State<CreateStockOpnameScreen> {
   TimeOfDay _postingTime = TimeOfDay.now();
   bool _loading = true;
   bool _saving = false;
+  String? _editSignature;
   bool _busy = false;
   String? _busyText;
   String? _error;
@@ -98,6 +99,7 @@ class _CreateStockOpnameScreenState extends State<CreateStockOpnameScreen> {
       });
       if (existing.isNotEmpty) {
         await _loadExisting(existing, document: existingDoc);
+        _editSignature = _currentEditSignature();
       }
     } catch (error) {
       if (!mounted) return;
@@ -363,6 +365,24 @@ class _CreateStockOpnameScreenState extends State<CreateStockOpnameScreen> {
     }
   }
 
+  String _currentEditSignature() {
+    return [
+      _company ?? '',
+      _series ?? '',
+      _warehouse ?? '',
+      _itemGroup ?? '',
+      _postingDate.toIso8601String(),
+      _timeText(_postingTime),
+      for (final line in _lines)
+        [
+          line.itemCode,
+          line.fisikCtrl.text.trim(),
+          line.noteCtrl.text.trim(),
+          line.sudahDicek,
+        ].join('|'),
+    ].join('||');
+  }
+
   Future<void> _save() async {
     FocusScope.of(context).unfocus();
     final header = _headerError();
@@ -411,6 +431,16 @@ class _CreateStockOpnameScreenState extends State<CreateStockOpnameScreen> {
         ],
       );
       final existing = widget.existingName?.trim() ?? '';
+      if (existing.isNotEmpty && _editSignature == _currentEditSignature()) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Tidak ada perubahan. Stock Opname tidak di-update.'),
+          ),
+        );
+        Navigator.pop(context, false);
+        return;
+      }
       if (existing.isEmpty) {
         await _api.create(draft);
       } else {

@@ -138,11 +138,7 @@ class _ProfileScreenState extends State<ProfileScreen>
     );
     if (source == null || !mounted) return;
 
-    final photo = await _imagePicker.pickImage(
-      source: source,
-      imageQuality: 82,
-      maxWidth: 1200,
-    );
+    final photo = await _imagePicker.pickImage(source: source);
     if (photo == null || !mounted) return;
     final allowed = await UploadLimits.keepAllowed(context, [photo]);
     if (allowed.isEmpty || !mounted) return;

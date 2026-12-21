@@ -32,6 +32,7 @@ class _CreateSpgDailyReportScreenState
   bool _loading = true;
   bool _saving = false;
   String? _error;
+  String? _editSignature;
 
   @override
   void initState() {
@@ -79,6 +80,9 @@ class _CreateSpgDailyReportScreenState
           ? results[2] as Map<String, dynamic>?
           : results[1] as Map<String, dynamic>?;
       await _applyExisting(state, document: existingDoc);
+      if (existingName.isNotEmpty) {
+        _editSignature = _currentEditSignature();
+      }
     } catch (error) {
       if (mounted) {
         setState(() => _error = captureErpError(context, error));
@@ -251,6 +255,23 @@ class _CreateSpgDailyReportScreenState
     return '$day-$month-${_reportDate.year}';
   }
 
+  String _currentEditSignature() {
+    return [
+      _customer?.id ?? '',
+      _employee?['name']?.toString() ?? '',
+      _reportDate.toIso8601String().split('T').first,
+      _notes.text.trim(),
+      for (final row in _rows)
+        [
+          row.item,
+          row.uom,
+          row.stockAwal.text.trim(),
+          row.stockAkhir.text.trim(),
+          row.sellOut.text.trim(),
+        ].join('|'),
+    ].join('||');
+  }
+
   Future<void> _save() async {
     final selectsEmployee = !context.read<SpgState>().mobileAccess.isSpg;
     if (selectsEmployee && _employee == null) {
@@ -280,6 +301,18 @@ class _CreateSpgDailyReportScreenState
         notes: _notes.text,
       );
       final existing = widget.existingName?.trim() ?? '';
+      if (existing.isNotEmpty && _editSignature == _currentEditSignature()) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Tidak ada perubahan. Report Selling tidak di-update.',
+            ),
+          ),
+        );
+        Navigator.pop(context, false);
+        return;
+      }
       if (existing.isNotEmpty) {
         await state.updateSpgDailyReport(
           name: existing,

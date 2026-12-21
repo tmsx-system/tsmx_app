@@ -162,11 +162,7 @@ class _CreateSpgDailyActivityScreenState
   }
 
   Future<void> _pickFromCamera() async {
-    final image = await _picker.pickImage(
-      source: ImageSource.camera,
-      imageQuality: 72,
-      maxWidth: 1280,
-    );
+    final image = await _picker.pickImage(source: ImageSource.camera);
     if (image == null || !mounted) return;
     final allowed = await UploadLimits.keepAllowed(context, [image]);
     if (allowed.isEmpty || !mounted) return;
@@ -174,10 +170,7 @@ class _CreateSpgDailyActivityScreenState
   }
 
   Future<void> _pickMultiple() async {
-    final images = await _picker.pickMultiImage(
-      imageQuality: 72,
-      maxWidth: 1280,
-    );
+    final images = await _picker.pickMultiImage();
     if (images.isEmpty || !mounted) return;
     final allowed = await UploadLimits.keepAllowed(context, images);
     if (allowed.isEmpty || !mounted) return;

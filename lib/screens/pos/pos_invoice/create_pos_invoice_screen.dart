@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -144,6 +145,7 @@ class _CreatePosInvoiceScreenState extends State<CreatePosInvoiceScreen> {
   final Set<int> _loadingItemRates = {};
   String? _error;
   String? _savedName;
+  String? _editSignature;
 
   bool get _isEditing => widget.editName?.trim().isNotEmpty == true;
   String? get _documentName =>
@@ -323,6 +325,7 @@ class _CreatePosInvoiceScreenState extends State<CreatePosInvoiceScreen> {
           widget.editName!.trim(),
           document: await existingFuture,
         );
+        _editSignature = _currentEditSignature();
       } else {
         _syncPrimaryPaymentAmount();
       }
@@ -1043,6 +1046,47 @@ class _CreatePosInvoiceScreenState extends State<CreatePosInvoiceScreen> {
     });
   }
 
+  String _currentEditSignature() {
+    return jsonEncode({
+      'pos_profile': _posProfile,
+      'customer': _customer,
+      'company': _company,
+      'posting_date': DateFormat('yyyy-MM-dd').format(_postingDate),
+      'update_stock': _updateStock ? 1 : 0,
+      'warehouse': _warehouse,
+      'cost_center': _costCenter,
+      'selling_price_list': _sellingPriceList,
+      'discount': _discountCtrl.text.trim(),
+      'set_posting_time': _setPostingTime ? 1 : 0,
+      'posting_time': DateFormat('HH:mm:ss').format(_postingDate),
+      'account_for_change_amount': _accountForChangeAmount,
+      'sales_team': [
+        for (final row in _salesTeamRows)
+          {
+            'sales_person': row.salesPerson,
+            'contribution': row.contribution,
+          },
+      ],
+      'items': [
+        for (final row in _itemRows)
+          {
+            'item_code': row.itemCode,
+            'qty': row.qtyCtrl.text.trim(),
+            'rate': row.rateCtrl.text.trim(),
+            'discount': row.discountCtrl.text.trim(),
+            'uom': row.uom,
+          },
+      ],
+      'payments': [
+        for (final row in _paymentRows)
+          {
+            'mode': row.modeOfPayment,
+            'amount': row.amountCtrl.text.trim(),
+          },
+      ],
+    });
+  }
+
   Future<void> _save() async {
     await _ensureChangeAccountFromProfile();
     if (!_formKey.currentState!.validate()) {
@@ -1192,6 +1236,16 @@ class _CreatePosInvoiceScreenState extends State<CreatePosInvoiceScreen> {
         savedName = (_documentName ?? '').trim();
         if (savedName.isEmpty) {
           throw Exception('Nomor POS Invoice tidak ditemukan untuk di-update.');
+        }
+        if (_isEditing && _editSignature == _currentEditSignature()) {
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Tidak ada perubahan. POS Invoice tidak di-update.'),
+            ),
+          );
+          Navigator.of(context).pop(false);
+          return;
         }
         await state.updateInvoice(savedName, payload);
       } else {

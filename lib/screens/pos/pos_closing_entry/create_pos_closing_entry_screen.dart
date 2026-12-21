@@ -82,6 +82,7 @@ class _CreatePosClosingEntryScreenState
   bool _loadingSession = false;
   bool _saving = false;
   String? _error;
+  String? _editSignature;
 
   bool get _isEditing => widget.editName?.trim().isNotEmpty == true;
 
@@ -150,6 +151,7 @@ class _CreatePosClosingEntryScreenState
           widget.editName!.trim(),
           document: await existingFuture,
         );
+        _editSignature = _currentEditSignature();
       } else if (_openingId != null) {
         await _applyOpening(_openingId!);
       }
@@ -485,6 +487,31 @@ class _CreatePosClosingEntryScreenState
     setState(() => _postingTime = time);
   }
 
+  String _currentEditSignature() {
+    return [
+      _openingId ?? '',
+      _company,
+      _posProfile,
+      _cashier,
+      (_periodStart ?? _periodEnd).toIso8601String(),
+      _periodEnd.toIso8601String(),
+      _postingDate.toIso8601String().split('T').first,
+      _fmtTime(_postingTime),
+      _grandTotal.toString(),
+      _netTotal.toString(),
+      _totalQty.toString(),
+      for (final row in _transactions)
+        [row.posInvoice, row.postingDate, row.grandTotal, row.customer].join('|'),
+      for (final row in _paymentRows)
+        [
+          row.modeOfPayment,
+          row.openingAmount,
+          row.expectedAmount,
+          row.closingCtrl.text.trim(),
+        ].join('|'),
+    ].join('||');
+  }
+
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
     if (_openingId == null || _openingId!.isEmpty) {
@@ -540,6 +567,18 @@ class _CreatePosClosingEntryScreenState
         ],
       };
 
+      if (_isEditing && _editSignature == _currentEditSignature()) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Tidak ada perubahan. POS Closing Entry tidak di-update.',
+            ),
+          ),
+        );
+        Navigator.of(context).pop(false);
+        return;
+      }
       if (_isEditing) {
         await state.updateClosingEntry(widget.editName!.trim(), payload);
       } else {

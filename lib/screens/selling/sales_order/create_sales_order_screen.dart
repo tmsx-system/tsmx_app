@@ -12,6 +12,7 @@ import '../../../models/sales_workspace.dart';
 import '../../../models/warehouse_info.dart';
 import '../../../state/selling/sales_order_state.dart';
 import '../../../theme/app_colors.dart';
+import '../../../utils/document_edit_guard.dart';
 import '../../../utils/erp_error_message.dart';
 import '../../../utils/upload_limits.dart';
 import '../../../widgets/erp/erp_item_autocomplete_field.dart';
@@ -48,6 +49,10 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
   final List<_AdditionalItemRow> _additionalItems = [];
   final ImagePicker _imagePicker = ImagePicker();
   final List<XFile> _photos = [];
+  List<String> _existingAttachmentNames = const [];
+  String? _editBaseline;
+  String _editWorkflowState = '';
+  int _editDocStatus = 0;
   CustomerSalesInsight? _customerInsight;
   final Map<String, ItemSalesInsight> _itemInsights = {};
   final Set<String> _loadingItemPrices = {};
@@ -1100,6 +1105,40 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
     ];
   }
 
+  String _currentEditSignature() {
+    final itemCode = (_selectedItemCode ?? '').isNotEmpty
+        ? _selectedItemCode!
+        : _normalizeItemCode(_itemTextController?.text ?? '');
+    final items = itemCode.isEmpty
+        ? const <Map<String, dynamic>>[]
+        : _buildItemsPayload(itemCode);
+    return [
+      _customerId.trim(),
+      _selectedWarehouse ?? '',
+      _selectedCenter ?? '',
+      _selectedCompany ?? '',
+      _selectedCurrency ?? '',
+      _selectedPriceList ?? '',
+      _priceListCurrency ?? '',
+      _selectedPaymentTermsTemplate ?? '',
+      _selectedShippingAddressName ?? '',
+      _selectedSalesPerson ?? '',
+      _notedCtrl.text.trim(),
+      _poNoCtrl.text.trim(),
+      _selectedDate.toIso8601String().split('T').first,
+      _selectedDeliveryDate.toIso8601String().split('T').first,
+      for (final item in items)
+        [
+          item['item_code'],
+          item['qty'],
+          item['rate'],
+          item['discount_amount'],
+          item['description'],
+          item['warehouse'],
+        ].join('|'),
+    ].join('||');
+  }
+
   Future<void> _loadCustomerInsight({bool repriceItems = true}) async {
     final customer = _customerId.trim();
     if (customer.isEmpty) return;
@@ -1114,15 +1153,21 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
       if (!mounted) return;
       setState(() {
         _customerInsight = insight;
-        _selectedPriceList = insight.priceList.isNotEmpty
-            ? insight.priceList
-            : _selectedPriceList;
-        _selectedCurrency = insight.currency.isNotEmpty
-            ? insight.currency
-            : _selectedCurrency;
-        _priceListCurrency = insight.priceListCurrency.isNotEmpty
-            ? insight.priceListCurrency
-            : (_selectedCurrency ?? _priceListCurrency);
+        if (!widget.isEditMode || (_selectedPriceList ?? '').trim().isEmpty) {
+          _selectedPriceList = insight.priceList.isNotEmpty
+              ? insight.priceList
+              : _selectedPriceList;
+        }
+        if (!widget.isEditMode || (_selectedCurrency ?? '').trim().isEmpty) {
+          _selectedCurrency = insight.currency.isNotEmpty
+              ? insight.currency
+              : _selectedCurrency;
+        }
+        if (!widget.isEditMode || (_priceListCurrency ?? '').trim().isEmpty) {
+          _priceListCurrency = insight.priceListCurrency.isNotEmpty
+              ? insight.priceListCurrency
+              : (_selectedCurrency ?? _priceListCurrency);
+        }
       });
       if (repriceItems) await _repriceAllItems();
     } catch (error) {
@@ -1250,11 +1295,7 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
   }
 
   Future<void> _pickPhoto(ImageSource source) async {
-    final photo = await _imagePicker.pickImage(
-      source: source,
-      imageQuality: 75,
-      maxWidth: 1600,
-    );
+    final photo = await _imagePicker.pickImage(source: source);
     if (photo == null || !mounted) return;
     final allowed = await UploadLimits.keepAllowed(context, [photo]);
     if (allowed.isEmpty || !mounted) return;
@@ -2448,6 +2489,19 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
       );
       return;
     }
+    if (widget.isEditMode &&
+        !canEditDraftDocument(
+          docStatus: _editDocStatus,
+          workflowState: _editWorkflowState,
+        )) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Sales Order sudah masuk approval, tidak bisa diedit.'),
+          backgroundColor: Colors.orange,
+        ),
+      );
+      return;
+    }
     final invalidAdditionalItem = _additionalItems.any((row) {
       final qty = _itemQty(row.qtyController.text);
       final rateText = row.rateController.text.trim();
@@ -2480,9 +2534,23 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
         throw Exception('Item code tidak boleh kosong');
       }
       final items = _buildItemsPayload(itemCode);
-      if (!await _confirmOrderRisks(items)) return;
+      final unchangedEdit =
+          widget.isEditMode && _editBaseline == _currentEditSignature();
+      if (!unchangedEdit && !await _confirmOrderRisks(items)) return;
+      if (unchangedEdit && _photos.isEmpty) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Tidak ada perubahan. Sales Order tidak di-update.'),
+          ),
+        );
+        Navigator.of(context).pop(false);
+        return;
+      }
       final SalesOrder savedOrder;
-      if (widget.isEditMode) {
+      if (unchangedEdit) {
+        savedOrder = await appState.loadSalesOrderDetail(widget.editOrderId!);
+      } else if (widget.isEditMode) {
         savedOrder = await appState.updateSalesOrder(
           orderId: widget.editOrderId!,
           customer: _customerId.trim(),
@@ -2526,9 +2594,17 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
       }
       var failedUploads = 0;
       final uploadErrors = <String>[];
-      for (final photo in _photos) {
+      for (final photo in List<XFile>.of(_photos)) {
         try {
           await appState.uploadSalesOrderAttachment(savedOrder.id, photo.path);
+          if (!mounted) return;
+          setState(() {
+            _photos.remove(photo);
+            _existingAttachmentNames = [
+              ..._existingAttachmentNames,
+              photo.name,
+            ];
+          });
         } catch (error) {
           failedUploads++;
           uploadErrors.add(error.toString());
@@ -2963,8 +3039,34 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
       if (widget.isEditMode) {
         final editingOrder = await editingOrderFuture!;
         if (!mounted) return;
-        _applyOrderToForm(editingOrder, keepCurrentDates: false);
+        _editWorkflowState = editingOrder.workflowState;
+        _editDocStatus = editingOrder.docStatus;
+        if (!canEditDraftDocument(
+          docStatus: editingOrder.docStatus,
+          workflowState: editingOrder.workflowState,
+        )) {
+          throw Exception(
+            '${editingOrder.id} sudah masuk approval, tidak bisa diedit.',
+          );
+        }
+        _applyOrderToForm(
+          editingOrder,
+          keepCurrentDates: false,
+          loadSideData: false,
+        );
         await _ensureEditingCustomer(editingOrder);
+        final customerId = editingOrder.customerId.trim();
+        await _loadCustomerInsight(repriceItems: false);
+        if (customerId.isNotEmpty) {
+          await _loadShippingAddresses(customerId);
+        }
+        final files = await appState.appState.fetchDocumentAttachments(
+          doctype: 'Sales Order',
+          documentName: editingOrder.id,
+        );
+        if (!mounted) return;
+        _existingAttachmentNames = attachmentDisplayNames(files);
+        _editBaseline = _currentEditSignature();
       } else if (widget.isDuplicateMode) {
         _applyOrderToForm(widget.duplicateFrom!, keepCurrentDates: true);
         await _ensureEditingCustomer(widget.duplicateFrom!);
@@ -2983,7 +3085,11 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
     }
   }
 
-  void _applyOrderToForm(SalesOrder order, {required bool keepCurrentDates}) {
+  void _applyOrderToForm(
+    SalesOrder order, {
+    required bool keepCurrentDates,
+    bool loadSideData = true,
+  }) {
     final firstItem = order.items.isNotEmpty ? order.items.first : null;
     final extraItems = List<SalesOrderItem>.of(order.items.skip(1));
     for (final row in List<_AdditionalItemRow>.of(_additionalItems)) {
@@ -3085,10 +3191,12 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
     } finally {
       _syncingControllers = false;
     }
-    _loadCustomerInsight(repriceItems: false);
+    if (loadSideData) {
+      _loadCustomerInsight(repriceItems: false);
+    }
     _scheduleCalculateTotal();
     final customerId = order.customerId.trim();
-    if (customerId.isNotEmpty) {
+    if (loadSideData && customerId.isNotEmpty) {
       _loadShippingAddresses(customerId);
     }
   }
@@ -4258,6 +4366,7 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
                 const SizedBox(height: 16),
 
                 _AttachmentCard(
+                  existingNames: _existingAttachmentNames,
                   photos: _photos,
                   onCamera: () => _pickPhoto(ImageSource.camera),
                   onGallery: () => _pickPhoto(ImageSource.gallery),
@@ -5048,6 +5157,7 @@ class _ShippingAddressCard extends StatelessWidget {
 }
 
 class _AttachmentCard extends StatelessWidget {
+  final List<String> existingNames;
   final List<XFile> photos;
   final VoidCallback onCamera;
   final VoidCallback onGallery;
@@ -5055,6 +5165,7 @@ class _AttachmentCard extends StatelessWidget {
   final ValueChanged<int> onRemove;
 
   const _AttachmentCard({
+    required this.existingNames,
     required this.photos,
     required this.onCamera,
     required this.onGallery,
@@ -5110,6 +5221,50 @@ class _AttachmentCard extends StatelessWidget {
             onPressed: onPdf,
             icon: const Icon(Icons.picture_as_pdf_outlined),
             label: const Text('PDF'),
+          ),
+          ...existingNames.map(
+            (name) => Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: AppColors.background,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: AppColors.border),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      name.toLowerCase().endsWith('.pdf')
+                          ? Icons.picture_as_pdf_outlined
+                          : Icons.image_outlined,
+                      color: AppColors.primary,
+                      size: 18,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: AppColors.navy,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    const Text(
+                      'Tersimpan',
+                      style: TextStyle(
+                        color: AppColors.slate,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           ),
           ...photos.asMap().entries.map(
             (entry) => Padding(

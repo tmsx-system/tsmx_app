@@ -52,6 +52,7 @@ class _CreateStockEntryScreenState extends State<CreateStockEntryScreen> {
   bool _loading = true;
   bool _saving = false;
   String? _error;
+  String? _editSignature;
 
   bool get _needsSource => widget.kind.needsSource;
   bool get _needsTarget => widget.kind.needsTarget;
@@ -153,6 +154,9 @@ class _CreateStockEntryScreenState extends State<CreateStockEntryScreen> {
         _seriesOptions = series;
         _series ??= series.isEmpty ? null : series.first;
       });
+      if (_isEdit) {
+        _editSignature = _currentEditSignature();
+      }
     } catch (error) {
       if (mounted) {
         setState(
@@ -545,6 +549,26 @@ class _CreateStockEntryScreenState extends State<CreateStockEntryScreen> {
     });
   }
 
+  String _currentEditSignature() {
+    return [
+      _company ?? '',
+      _sourceWarehouse ?? '',
+      _targetWarehouse ?? '',
+      _costCenter ?? '',
+      _postingDate.toIso8601String(),
+      _setPostingTime.toString(),
+      _remarksController.text.trim(),
+      for (final row in _rows)
+        [
+          row.itemCode ?? '',
+          row.qty,
+          row.sourceWarehouse ?? '',
+          row.targetWarehouse ?? '',
+          row.basicRate,
+        ].join('|'),
+    ].join('||');
+  }
+
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
     final filled = _rows
@@ -620,6 +644,16 @@ class _CreateStockEntryScreenState extends State<CreateStockEntryScreen> {
           },
       ];
       final stockState = context.read<WarehouseStockState>();
+      if (_isEdit && _editSignature == _currentEditSignature()) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Tidak ada perubahan. Stock Entry tidak di-update.'),
+          ),
+        );
+        Navigator.pop(context, false);
+        return;
+      }
       if (_isEdit) {
         await stockState.updateStockEntry(
           name: widget.existingName!.trim(),

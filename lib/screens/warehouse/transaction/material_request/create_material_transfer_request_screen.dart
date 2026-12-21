@@ -51,6 +51,7 @@ class _CreateMaterialTransferRequestScreenState
   bool _loading = true;
   bool _saving = false;
   String? _error;
+  String? _editSignature;
 
   @override
   void dispose() {
@@ -120,6 +121,9 @@ class _CreateMaterialTransferRequestScreenState
             ? 'Standard Buying'
             : (priceLists.isEmpty ? null : priceLists.first.id);
       });
+      if ((widget.existingName ?? '').trim().isNotEmpty) {
+        _editSignature = _currentEditSignature();
+      }
     } catch (error) {
       if (!mounted) return;
       setState(
@@ -345,6 +349,21 @@ class _CreateMaterialTransferRequestScreenState
     });
   }
 
+  String _currentEditSignature() {
+    return [
+      _series ?? '',
+      _company ?? '',
+      _sourceWarehouse ?? '',
+      _targetWarehouse ?? '',
+      _customer ?? '',
+      _priceList ?? '',
+      _transactionDate.toIso8601String(),
+      _requiredBy.toIso8601String(),
+      for (final row in _rows)
+        [row.itemCode ?? '', row.qty.text.trim(), row.rate.text.trim()].join('|'),
+    ].join('||');
+  }
+
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
     final company = _company?.trim() ?? '';
@@ -387,6 +406,20 @@ class _CreateMaterialTransferRequestScreenState
       _error = null;
     });
     try {
+      final existingName = widget.existingName?.trim() ?? '';
+      if (existingName.isNotEmpty &&
+          _editSignature == _currentEditSignature()) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Tidak ada perubahan. Material Request tidak di-update.',
+            ),
+          ),
+        );
+        Navigator.of(context).pop(false);
+        return;
+      }
       final state = context.read<WarehouseStockState>();
       await state.createMaterialRequestByPurpose(
         purpose: purpose.name,

@@ -39,6 +39,7 @@ class _CreateNooRequestScreenState extends State<CreateNooRequestScreen> {
   String? _paymentTermsLoadError;
   String? _defaultPaymentTermsTemplate;
   bool _isSubmitting = false;
+  String? _editSignature;
 
   @override
   void initState() {
@@ -54,6 +55,19 @@ class _CreateNooRequestScreenState extends State<CreateNooRequestScreen> {
     _customerNameController.text = _text(initial['customer_name']);
     _mobileNoController.text = _text(initial['mobile_no']);
     _addressController.text = _text(initial['address_line1']);
+    _editSignature = _currentEditSignature();
+  }
+
+  String _currentEditSignature() {
+    return [
+      _selectedCompany ?? '',
+      _selectedSalesPerson ?? '',
+      _customerCategory ?? '',
+      _defaultPaymentTermsTemplate ?? '',
+      _customerNameController.text.trim(),
+      _mobileNoController.text.trim(),
+      _addressController.text.trim(),
+    ].join('||');
   }
 
   @override
@@ -490,6 +504,18 @@ class _CreateNooRequestScreenState extends State<CreateNooRequestScreen> {
         addressLine1: _addressController.text,
       );
       final name = _text(widget.initial?['name']);
+      if (widget.isEditMode &&
+          name.isNotEmpty &&
+          _editSignature == _currentEditSignature()) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Tidak ada perubahan. NOO tidak di-update.'),
+          ),
+        );
+        Navigator.of(context).pop(false);
+        return;
+      }
       if (widget.isEditMode && name.isNotEmpty) {
         await state.updateNooRequest(name, draft);
       } else {
@@ -588,6 +614,9 @@ class _CreateNooRequestScreenState extends State<CreateNooRequestScreen> {
           _paymentTermsLoadError =
               'Payment Terms Template kosong atau belum tersedia di ERPNext.';
         }
+        if (widget.isEditMode) {
+          _editSignature = _currentEditSignature();
+        }
       });
     } catch (_) {
       if (!mounted) return;
@@ -596,6 +625,9 @@ class _CreateNooRequestScreenState extends State<CreateNooRequestScreen> {
         _defaultPaymentTermsTemplate = null;
         _paymentTermsLoadError =
             'Payment Terms Template gagal dimuat. Pastikan role punya Read Payment Terms Template.';
+        if (widget.isEditMode) {
+          _editSignature = _currentEditSignature();
+        }
       });
     } finally {
       if (mounted) setState(() => _isLoadingPaymentTerms = false);

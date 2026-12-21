@@ -215,7 +215,7 @@ class PurchaseReceiptState extends AppStateProxyNotifier {
         ['attached_to_name', '=', documentName],
       ],
       orderBy: 'creation desc',
-      limit: 50,
+      limit: 200,
     );
   }
 

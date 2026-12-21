@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import '../../../models/reject.dart';
 import '../../../state/selling/reject_state.dart';
 import '../../../theme/app_colors.dart';
+import '../../../utils/document_edit_guard.dart';
 import '../../../utils/erp_error_message.dart';
 import '../../../utils/upload_limits.dart';
 import '../../../widgets/erp/erp_item_autocomplete_field.dart';
@@ -43,6 +44,7 @@ class _CreateRejectScreenState extends State<CreateRejectScreen> {
   String? _savedName;
   final _itemMeta = <String, ({String name, String uom})>{};
   List<String> _existingAttachmentNames = const [];
+  String? _editSignature;
 
   bool get _isEdit =>
       (widget.existingName ?? '').trim().isNotEmpty ||
@@ -97,6 +99,12 @@ class _CreateRejectScreenState extends State<CreateRejectScreen> {
 
       if (_documentName != null) {
         await _applyExisting(state, _documentName!);
+        if (!canEditDraftDocument(
+          docStatus: _docstatus,
+          workflowState: _workflowState,
+        )) {
+          throw Exception('Reject sudah masuk approval, tidak bisa diedit.');
+        }
       }
     } catch (error) {
       if (mounted) {
@@ -110,7 +118,7 @@ class _CreateRejectScreenState extends State<CreateRejectScreen> {
   Future<void> _applyExisting(RejectState state, String name) async {
     final loaded = await Future.wait<Object>([
       state.fetchDetail(name),
-      state.fetchAttachments(name).catchError((_) => <Map<String, dynamic>>[]),
+      state.fetchAttachments(name),
     ]);
     final doc = loaded[0] as Map<String, dynamic>;
     final files = loaded[1] as List<Map<String, dynamic>>;
@@ -122,14 +130,7 @@ class _CreateRejectScreenState extends State<CreateRejectScreen> {
         : 'Draft';
     _docstatus = int.tryParse(doc['docstatus']?.toString() ?? '') ?? 0;
     _keteranganCtrl.text = doc['keterangan']?.toString() ?? '';
-    _existingAttachmentNames = [
-      for (final row in files)
-        () {
-          final fileName = row['file_name']?.toString().trim() ?? '';
-          if (fileName.isNotEmpty) return fileName;
-          return row['name']?.toString().trim() ?? '';
-        }(),
-    ].where((item) => item.isNotEmpty).toList();
+    _existingAttachmentNames = attachmentDisplayNames(files);
     final parsed = DateTime.tryParse(doc['posting_date']?.toString() ?? '');
     if (parsed != null) {
       _postingDate = DateTime(parsed.year, parsed.month, parsed.day);
@@ -160,6 +161,23 @@ class _CreateRejectScreenState extends State<CreateRejectScreen> {
             ),
       ]);
     if (_rows.isEmpty) _rows.add(_ItemRow());
+    _editSignature = _formSignature();
+  }
+
+  String _formSignature() {
+    return [
+      _series ?? '',
+      _company ?? '',
+      _keteranganCtrl.text.trim(),
+      _postingDate.toIso8601String(),
+      for (final row in _rows)
+        [
+          row.itemCode ?? '',
+          row.sourceWarehouse ?? '',
+          row.qty,
+          row.uom,
+        ].join('|'),
+    ].join('||');
   }
 
   Future<void> _pickDate() async {
@@ -214,11 +232,7 @@ class _CreateRejectScreenState extends State<CreateRejectScreen> {
   }
 
   Future<void> _pickCamera() async {
-    final photo = await _imagePicker.pickImage(
-      source: ImageSource.camera,
-      imageQuality: 75,
-      maxWidth: 1600,
-    );
+    final photo = await _imagePicker.pickImage(source: ImageSource.camera);
     if (photo == null || !mounted) return;
     final allowed = await UploadLimits.keepAllowed(context, [photo]);
     if (allowed.isEmpty || !mounted) return;
@@ -226,10 +240,7 @@ class _CreateRejectScreenState extends State<CreateRejectScreen> {
   }
 
   Future<void> _pickGallery() async {
-    final photos = await _imagePicker.pickMultiImage(
-      imageQuality: 75,
-      maxWidth: 1600,
-    );
+    final photos = await _imagePicker.pickMultiImage();
     if (photos.isEmpty || !mounted) return;
     final allowed = await UploadLimits.keepAllowed(context, photos);
     if (allowed.isEmpty || !mounted) return;
@@ -238,9 +249,14 @@ class _CreateRejectScreenState extends State<CreateRejectScreen> {
 
   Future<int> _uploadPhotos(RejectState state, String name) async {
     var failed = 0;
-    for (final photo in _photos) {
+    for (final photo in List<XFile>.of(_photos)) {
       try {
         await state.uploadAttachment(name, photo.path);
+        if (!mounted) return failed;
+        setState(() {
+          _photos.remove(photo);
+          _existingAttachmentNames = [..._existingAttachmentNames, photo.name];
+        });
       } catch (_) {
         failed++;
       }
@@ -297,10 +313,28 @@ class _CreateRejectScreenState extends State<CreateRejectScreen> {
       );
       final state = context.read<RejectState>();
       final existing = _documentName;
+      if (existing != null &&
+          !canEditDraftDocument(
+            docStatus: _docstatus,
+            workflowState: _workflowState,
+          )) {
+        throw Exception('Reject sudah masuk approval, tidak bisa diedit.');
+      }
+      final unchanged = existing != null && _editSignature == _formSignature();
+      if (unchanged && _photos.isEmpty) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Tidak ada perubahan. Reject tidak di-update.'),
+          ),
+        );
+        Navigator.pop(context, false);
+        return;
+      }
       final String savedName;
       final bool createdNew;
       if (existing != null) {
-        await state.update(existing, draft);
+        if (!unchanged) await state.update(existing, draft);
         savedName = existing;
         createdNew = false;
       } else {

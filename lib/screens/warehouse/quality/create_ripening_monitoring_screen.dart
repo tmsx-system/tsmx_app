@@ -42,6 +42,7 @@ class _CreateRipeningMonitoringScreenState
   bool _loading = true;
   bool _saving = false;
   String? _error;
+  String? _editSignature;
 
   bool get _isEdit => (widget.existingName ?? '').trim().isNotEmpty;
 
@@ -106,6 +107,7 @@ class _CreateRipeningMonitoringScreenState
             ? _series
             : _text(doc[meta.seriesField]);
         _setLines(await _api.loadLines(doc));
+        _editSignature = _currentEditSignature();
       } else {
         _setLines(await _api.defaultLines());
       }
@@ -203,6 +205,32 @@ class _CreateRipeningMonitoringScreenState
     });
   }
 
+  String _currentEditSignature() {
+    return [
+      _series ?? '',
+      _company ?? '',
+      _gassing.toIso8601String(),
+      _sampling.toIso8601String(),
+      _isGroup.toString(),
+      _oldParent ?? '',
+      _parentMonitoring ?? '',
+      for (final line in _draftLines())
+        [
+          line.itemCode,
+          line.posisi,
+          line.gasEthylene,
+          line.qtySampel,
+          line.rh,
+          line.suhuPulp,
+          line.ruang,
+          line.hijau,
+          line.normal,
+          line.kuning,
+          line.blonteng,
+        ].join('|'),
+    ].join('||');
+  }
+
   Future<void> _save({required bool submit}) async {
     final problem = _validateDraft();
     if (problem != null) {
@@ -224,6 +252,20 @@ class _CreateRipeningMonitoringScreenState
         parentMonitoring: _parentMonitoring ?? '',
         lines: _draftLines(),
       );
+      if (_isEdit &&
+          !submit &&
+          _editSignature == _currentEditSignature()) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Tidak ada perubahan. Ripening Monitoring tidak di-update.',
+            ),
+          ),
+        );
+        Navigator.pop(context, false);
+        return;
+      }
       final name = _isEdit
           ? widget.existingName!.trim()
           : await _api.create(draft);

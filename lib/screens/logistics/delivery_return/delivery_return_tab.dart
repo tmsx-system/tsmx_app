@@ -110,13 +110,13 @@ class _DeliveryReturnTabState extends State<DeliveryReturnTab> {
     if (saved == true && mounted) await _load();
   }
 
-  /// States still at docstatus 0 can be edited by the role that owns them.
+  /// Draft, reject/revisi, and Pending Admin Warehouse can still be edited.
   bool _isDraftLike(DeliveryReturnSummary row) {
     final state = row.statusLabel.toLowerCase().trim();
     if (state.isEmpty || state == 'draft') return true;
     if (state.contains('revisi') || state.contains('revise')) return true;
     if (state.contains('rejected') && !state.contains('qc')) return true;
-    if (state.contains('pending') && !state.contains('qc')) return true;
+    if (state == 'pending admin warehouse') return true;
     return false;
   }
 
