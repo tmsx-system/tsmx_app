@@ -313,16 +313,6 @@ class _DashboardGreetingCardState extends State<_DashboardGreetingCard> {
                       ),
                     ),
             ),
-            const SizedBox(height: 8),
-            const Text(
-              UploadLimits.photoHint,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: AppColors.slate,
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
           ],
         ],
       ),
