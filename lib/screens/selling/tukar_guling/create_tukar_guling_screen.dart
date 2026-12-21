@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
@@ -455,10 +456,17 @@ class _CreateTukarGulingScreenState extends State<CreateTukarGulingScreen> {
           setState(() => _error = 'Item ${i + 1}: Qty harus lebih dari 0.');
           return;
         }
-        if (_isManual && tukarGulingStockUom(row.uom).isEmpty) {
+        final stockUom = tukarGulingStockUom(row.uom);
+        if (_isManual && stockUom.isEmpty) {
           setState(
             () => _error =
                 'Item ${i + 1}: UOM harus Box atau KG dari Item Master.',
+          );
+          return;
+        }
+        if (stockUom == 'Box' && !_isWholeQty(row.qty)) {
+          setState(
+            () => _error = 'Item ${i + 1}: Qty Box harus bilangan bulat.',
           );
           return;
         }
@@ -489,7 +497,10 @@ class _CreateTukarGulingScreenState extends State<CreateTukarGulingScreen> {
             ? filledClaims.fold<double>(0, (sum, row) => sum + row.qtyKg)
             : _totalKg,
         totalBox: _isManual
-            ? filled.fold<int>(0, (sum, row) => sum + row.qty.round())
+            ? filled.fold<int>(0, (sum, row) {
+                if (tukarGulingStockUom(row.uom) != 'Box') return sum;
+                return sum + row.qty.round();
+              })
             : (_isFinal ? _totalBox : 0),
         sisaKg: _isFinal ? _sisaKg : 0,
         usedRemainders: _isGetFrom ? [..._usedRemainders] : const [],
@@ -1757,6 +1768,7 @@ class _CreateTukarGulingScreenState extends State<CreateTukarGulingScreen> {
                   keyboardType: const TextInputType.numberWithOptions(
                     decimal: true,
                   ),
+                  inputFormatters: const [_QtyInputFormatter(decimal: true)],
                   decoration: _decoration('Qty (kg) *'),
                   validator: (value) {
                     if ((claim.itemCode ?? '').isEmpty) return null;
@@ -1954,16 +1966,31 @@ class _CreateTukarGulingScreenState extends State<CreateTukarGulingScreen> {
           LayoutBuilder(
             builder: (context, constraints) {
               final narrow = constraints.maxWidth < 340;
+              final stockUom = tukarGulingStockUom(row.uom);
+              final qtyIsKg = stockUom == 'KG';
               final qtyField = TextFormField(
                 controller: row.qtyCtrl,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
+                keyboardType: TextInputType.numberWithOptions(
+                  decimal: qtyIsKg || stockUom.isEmpty,
                 ),
-                decoration: _decoration(_isManual ? 'Qty (Box) *' : 'Qty *'),
+                inputFormatters: [
+                  _QtyInputFormatter(decimal: qtyIsKg || stockUom.isEmpty),
+                ],
+                decoration: _decoration(
+                  qtyIsKg
+                      ? 'Qty (KG) *'
+                      : (stockUom == 'Box' || _isManual
+                            ? 'Qty (Box) *'
+                            : 'Qty *'),
+                ),
                 validator: (value) {
                   if ((row.itemCode ?? '').isEmpty) return null;
-                  final qty = double.tryParse(value?.trim() ?? '');
-                  return qty == null || qty <= 0 ? 'Qty > 0' : null;
+                  final qty = _parseQtyInput(value);
+                  if (qty == null || qty <= 0) return 'Qty > 0';
+                  if (stockUom == 'Box' && !_isWholeQty(qty)) {
+                    return 'Qty Box harus bilangan bulat';
+                  }
+                  return null;
                 },
               );
               final uomField = InputDecorator(
@@ -2009,8 +2036,7 @@ class _ItemRow {
     String qtyText = '1',
   }) : qtyCtrl = TextEditingController(text: qtyText);
 
-  double get qty =>
-      double.tryParse(qtyCtrl.text.trim().replaceAll(',', '.')) ?? 0;
+  double get qty => _parseQtyInput(qtyCtrl.text) ?? 0;
 
   void dispose() => qtyCtrl.dispose();
 }
@@ -2036,8 +2062,7 @@ class _ClaimRow {
        qtyCtrl = TextEditingController(text: qtyText),
        keteranganCtrl = TextEditingController(text: keterangan);
 
-  double get qtyKg =>
-      double.tryParse(qtyCtrl.text.trim().replaceAll(',', '.')) ?? 0;
+  double get qtyKg => _parseQtyInput(qtyCtrl.text) ?? 0;
 
   void dispose() {
     qtyCtrl.dispose();
@@ -2135,9 +2160,36 @@ String _mapText(Map map, bool Function(String key) match) {
 
 double _round3(double value) => (value * 1000).roundToDouble() / 1000;
 
+double? _parseQtyInput(String? raw) {
+  final text = (raw ?? '').trim().replaceAll(',', '.');
+  if (text.isEmpty) return null;
+  return double.tryParse(text);
+}
+
+bool _isWholeQty(double qty) => (qty - qty.roundToDouble()).abs() <= 0.0001;
+
 String _qtyText(Object? raw) {
-  final qty = double.tryParse(raw?.toString().replaceAll(',', '.') ?? '') ?? 0;
+  final qty = _parseQtyInput(raw?.toString()) ?? 0;
   return qty == qty.roundToDouble() ? qty.toInt().toString() : qty.toString();
+}
+
+class _QtyInputFormatter extends TextInputFormatter {
+  final bool decimal;
+
+  const _QtyInputFormatter({required this.decimal});
+
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    final text = newValue.text;
+    if (text.isEmpty) return newValue;
+    final pattern = decimal
+        ? RegExp(r'^\d*([.,]\d{0,3})?$')
+        : RegExp(r'^\d*$');
+    return pattern.hasMatch(text) ? newValue : oldValue;
+  }
 }
 
 class _PullSelection {
@@ -2750,6 +2802,7 @@ class _DnSkuSheetState extends State<_DnSkuSheet> {
                     keyboardType: const TextInputType.numberWithOptions(
                       decimal: true,
                     ),
+                    inputFormatters: const [_QtyInputFormatter(decimal: true)],
                     decoration: InputDecoration(
                       isDense: true,
                       filled: true,
@@ -2780,8 +2833,7 @@ class _DnSkuSheetState extends State<_DnSkuSheet> {
     final rows = <_ClaimRow>[];
     for (final index in _selected) {
       final item = widget.items[index];
-      final qty =
-          double.tryParse(_qty[index].text.trim().replaceAll(',', '.')) ?? 0;
+      final qty = _parseQtyInput(_qty[index].text) ?? 0;
       if (qty <= 0) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
