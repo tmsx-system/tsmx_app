@@ -12056,6 +12056,7 @@ class AppState with ChangeNotifier {
         'item_name',
         'item_group',
         'purchase_uom',
+        'sales_uom',
         'stock_uom',
       ],
       filters: [

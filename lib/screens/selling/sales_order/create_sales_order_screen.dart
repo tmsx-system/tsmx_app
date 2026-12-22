@@ -74,6 +74,9 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
   TextEditingController? _itemTextController;
   String? _initialItemText;
   String? _selectedItemCode;
+  String _primaryUom = '';
+  List<String> _primaryUomOptions = const [];
+  final Map<String, _ItemUomInfo> _itemUomCache = {};
   String? _selectedSeries;
   String? _selectedCompany;
   String? _selectedWarehouse;
@@ -388,6 +391,7 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
       byCode[code] = _ItemOption(
         code: code,
         name: item.itemName.trim().isEmpty ? code : item.itemName.trim(),
+        uom: item.uom.trim(),
       );
     }
     _itemOptions = byCode.values.toList();
@@ -958,6 +962,8 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
   void _clearPrimaryItem() {
     setState(() {
       _selectedItemCode = null;
+      _primaryUom = '';
+      _primaryUomOptions = const [];
       _initialItemText = null;
       _itemTextController?.clear();
       _qtyCtrl.text = '1';
@@ -1049,15 +1055,18 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
       double? discountAmount,
       String? description,
       String? warehouse,
+      String? uom,
     }) {
       final pricing = _itemInsights[itemCode];
       final originalRate = rate ?? 0;
       final discount = discountAmount ?? 0;
       final effectiveRate = (originalRate - discount).clamp(0, double.infinity);
       final rowAmount = qty * effectiveRate;
+      final resolvedUom = uom?.trim() ?? '';
       return {
         'item_code': itemCode,
         'qty': qty,
+        if (resolvedUom.isNotEmpty) 'uom': resolvedUom,
         'delivery_date': deliveryDate,
         if (originalRate > 0) 'price_list_rate': originalRate,
         if (effectiveRate > 0) 'rate': effectiveRate,
@@ -1091,6 +1100,7 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
         discountAmount: _itemDiscount(_discountCtrl.text),
         description: _descriptionCtrl.text,
         warehouse: _selectedWarehouse,
+        uom: _primaryUom,
       ),
       ...List<_AdditionalItemRow>.of(_additionalItems).map(
         (row) => itemPayload(
@@ -1100,6 +1110,7 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
           discountAmount: _itemDiscount(row.discountController.text),
           description: row.descriptionController.text,
           warehouse: row.warehouse ?? _selectedWarehouse,
+          uom: row.uom,
         ),
       ),
     ];
@@ -1131,6 +1142,7 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
         [
           item['item_code'],
           item['qty'],
+          item['uom'],
           item['rate'],
           item['discount_amount'],
           item['description'],
@@ -1195,6 +1207,7 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
         _selectedCurrency ?? '',
         row?.warehouse ?? _selectedWarehouse ?? '',
         controller.text.trim(),
+        (row?.uom ?? _primaryUom).trim(),
       ].join('|');
     }
 
@@ -1211,6 +1224,7 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
           currency: _selectedCurrency,
           warehouse: row?.warehouse ?? _selectedWarehouse,
           customerGroup: _customerInsight?.customerGroup,
+          uom: (row?.uom ?? _primaryUom).trim(),
           transactionDate: _selectedDate,
           qty: qty,
           ignorePricingRule: false,
@@ -1416,7 +1430,215 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
     final code = itemCode.isNotEmpty ? itemCode : name;
     final itemName = row['item_name']?.toString().trim() ?? code;
     if (code.isEmpty) return null;
-    return _ItemOption(code: code, name: itemName);
+    return _ItemOption(code: code, name: itemName, uom: _defaultItemUom(row));
+  }
+
+  String _defaultItemUom(Map<String, dynamic> row) {
+    final salesUom = row['sales_uom']?.toString().trim() ?? '';
+    if (salesUom.isNotEmpty) return salesUom;
+    return row['stock_uom']?.toString().trim() ??
+        row['uom']?.toString().trim() ??
+        '';
+  }
+
+  _ItemUomInfo _itemUomsFromDoc(Map<String, dynamic> doc) {
+    final uoms = <String>[];
+    void addUom(String value) {
+      final uom = value.trim();
+      if (uom.isEmpty || uoms.contains(uom)) return;
+      uoms.add(uom);
+    }
+
+    final child = doc['uoms'];
+    if (child is List) {
+      for (final row in child.whereType<Map>()) {
+        addUom(row['uom']?.toString() ?? '');
+      }
+    }
+    final defaultUom = _defaultItemUom(doc);
+    if (uoms.isEmpty) {
+      addUom(defaultUom);
+      addUom(doc['stock_uom']?.toString() ?? '');
+    }
+    final resolvedDefault = uoms.contains(defaultUom)
+        ? defaultUom
+        : (uoms.isNotEmpty ? uoms.first : defaultUom);
+    return _ItemUomInfo(uoms: uoms, defaultUom: resolvedDefault);
+  }
+
+  Future<_ItemUomInfo> _fetchItemUoms(String itemCode) async {
+    final code = itemCode.trim();
+    if (code.isEmpty) {
+      return const _ItemUomInfo(uoms: [], defaultUom: '');
+    }
+    final cached = _itemUomCache[code];
+    if (cached != null) return cached;
+    try {
+      final doc = await context.read<SalesOrderState>().frappeService
+          .fetchDocument('Item', code);
+      final info = _itemUomsFromDoc(doc);
+      _itemUomCache[code] = info;
+      return info;
+    } catch (_) {
+      return const _ItemUomInfo(uoms: [], defaultUom: '');
+    }
+  }
+
+  List<String> _uomOptionsFor(List<String> options, String current) {
+    final resolved = [...options];
+    final selected = current.trim();
+    if (selected.isNotEmpty && !resolved.contains(selected)) {
+      resolved.insert(0, selected);
+    }
+    return resolved;
+  }
+
+  Future<void> _ensurePrimaryUoms({bool applyDefault = false}) async {
+    final code = _selectedItemCode?.trim() ?? '';
+    if (code.isEmpty) {
+      _safeSetState(() {
+        _primaryUom = '';
+        _primaryUomOptions = const [];
+      });
+      return;
+    }
+    final info = await _fetchItemUoms(code);
+    if (!mounted || _selectedItemCode != code) return;
+    _safeSetState(() {
+      if (applyDefault || _primaryUom.trim().isEmpty) {
+        _primaryUom = info.defaultUom;
+      }
+      _primaryUomOptions = _uomOptionsFor(info.uoms, _primaryUom);
+    });
+  }
+
+  Future<void> _ensureRowUoms(
+    _AdditionalItemRow row, {
+    bool applyDefault = false,
+  }) async {
+    final code = row.itemCode?.trim() ?? '';
+    if (code.isEmpty) {
+      _safeSetState(() {
+        row.uom = '';
+        row.uomOptions = const [];
+      });
+      return;
+    }
+    final info = await _fetchItemUoms(code);
+    if (!mounted || !_additionalItems.contains(row) || row.itemCode != code) {
+      return;
+    }
+    _safeSetState(() {
+      if (applyDefault || row.uom.trim().isEmpty) {
+        row.uom = info.defaultUom;
+      }
+      row.uomOptions = _uomOptionsFor(info.uoms, row.uom);
+    });
+  }
+
+  Future<void> _fillMissingItemUoms() async {
+    await _ensurePrimaryUoms();
+    for (final row in List<_AdditionalItemRow>.of(_additionalItems)) {
+      await _ensureRowUoms(row);
+    }
+  }
+
+  Future<String?> _showUomSelectSheet({
+    required List<String> options,
+    required String selectedUom,
+  }) {
+    return showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) {
+        return SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+            child: Container(
+              decoration: BoxDecoration(
+                color: AppColors.white,
+                borderRadius: BorderRadius.circular(26),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const SizedBox(height: 10),
+                  Container(
+                    width: 44,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: AppColors.border,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(16, 14, 16, 8),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        'Pilih UOM',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w900,
+                          color: AppColors.navy,
+                        ),
+                      ),
+                    ),
+                  ),
+                  for (final uom in options)
+                    ListTile(
+                      title: Text(
+                        uom,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.navy,
+                        ),
+                      ),
+                      trailing: uom == selectedUom
+                          ? const Icon(
+                              Icons.check_rounded,
+                              color: AppColors.primary,
+                            )
+                          : null,
+                      onTap: () => Navigator.pop(sheetContext, uom),
+                    ),
+                  const SizedBox(height: 8),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _selectPrimaryUom() async {
+    final code = _selectedItemCode?.trim() ?? '';
+    if (code.isEmpty) return;
+    await _ensurePrimaryUoms();
+    if (!mounted || _primaryUomOptions.isEmpty) return;
+    final selected = await _showUomSelectSheet(
+      options: _primaryUomOptions,
+      selectedUom: _primaryUom,
+    );
+    if (selected == null || !mounted || selected == _primaryUom) return;
+    _safeSetState(() => _primaryUom = selected);
+    await _loadItemInsight(code, applyPrice: true);
+  }
+
+  Future<void> _selectRowUom(_AdditionalItemRow row) async {
+    final code = row.itemCode?.trim() ?? '';
+    if (code.isEmpty) return;
+    await _ensureRowUoms(row);
+    if (!mounted || row.uomOptions.isEmpty) return;
+    final selected = await _showUomSelectSheet(
+      options: row.uomOptions,
+      selectedUom: row.uom,
+    );
+    if (selected == null || !mounted || selected == row.uom) return;
+    _safeSetState(() => row.uom = selected);
+    await _loadItemInsight(code, applyPrice: true, row: row);
   }
 
   Future<Iterable<_ItemOption>> _searchItemOptions(
@@ -1728,6 +1950,10 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
     if (option == null || !mounted) return;
     _safeSetState(() {
       _selectedItemCode = option.code;
+      _primaryUom = option.uom.trim();
+      _primaryUomOptions = option.uom.trim().isEmpty
+          ? const []
+          : [option.uom.trim()];
       _initialItemText = option.label;
       _itemError = null;
       _isValidatingItem = true;
@@ -1739,6 +1965,7 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
     _setControllerText(_rateCtrl, '');
     _setControllerText(_rateCtrl, '');
     try {
+      await _ensurePrimaryUoms(applyDefault: true);
       await _loadItemInsight(option.code, applyPrice: true);
     } finally {
       if (mounted) _safeSetState(() => _isValidatingItem = false);
@@ -1753,9 +1980,14 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
     if (option == null || !mounted) return;
     _safeSetState(() {
       row.itemCode = option.code;
+      row.uom = option.uom.trim();
+      row.uomOptions = option.uom.trim().isEmpty
+          ? const []
+          : [option.uom.trim()];
     });
     _setControllerText(row.itemTextController, option.label);
     _setControllerText(row.rateController, '');
+    await _ensureRowUoms(row, applyDefault: true);
     await _loadItemInsight(option.code, applyPrice: true, row: row);
   }
 
@@ -3054,6 +3286,7 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
           keepCurrentDates: false,
           loadSideData: false,
         );
+        await _fillMissingItemUoms();
         await _ensureEditingCustomer(editingOrder);
         final customerId = editingOrder.customerId.trim();
         await _loadCustomerInsight(repriceItems: false);
@@ -3069,6 +3302,7 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
         _editBaseline = _currentEditSignature();
       } else if (widget.isDuplicateMode) {
         _applyOrderToForm(widget.duplicateFrom!, keepCurrentDates: true);
+        await _fillMissingItemUoms();
         await _ensureEditingCustomer(widget.duplicateFrom!);
       }
     } catch (error) {
@@ -3111,6 +3345,8 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
             : '0',
         description: item.description,
         warehouse: item.warehouse.isNotEmpty ? item.warehouse : null,
+        uom: item.uom,
+        uomOptions: item.uom.trim().isEmpty ? const [] : [item.uom.trim()],
       );
       _bindAdditionalRowListeners(row);
       _additionalItems.add(row);
@@ -3170,6 +3406,10 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
             ? firstItem.itemCode
             : firstItem.itemName;
         _qtyCtrl.text = firstItem.qty.toString();
+        _primaryUom = firstItem.uom.trim();
+        _primaryUomOptions = firstItem.uom.trim().isEmpty
+            ? const []
+            : [firstItem.uom.trim()];
         _rateCtrl.text = _savedListRateText(firstItem);
         if (firstItem.warehouse.isNotEmpty) {
           _selectedWarehouse = firstItem.warehouse;
@@ -3184,6 +3424,9 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
             ? '${firstItem.itemName} - ${firstItem.itemCode}'
             : firstItem.itemName;
         _itemTextController?.text = _initialItemText!;
+      } else {
+        _primaryUom = '';
+        _primaryUomOptions = const [];
       }
       _customerError = null;
       _itemError = null;
@@ -3312,6 +3555,26 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
           ),
           const SizedBox(height: 10),
           TextFormField(
+            key: ValueKey('uom-${row.itemCode}-${row.uom}'),
+            initialValue: row.uom.trim().isEmpty ? '-' : row.uom.trim(),
+            readOnly: true,
+            onTap: row.itemCode == null || row.itemCode!.trim().isEmpty
+                ? null
+                : () => _selectRowUom(row),
+            decoration: InputDecoration(
+              labelText: 'UOM',
+              prefixIcon: const Icon(Icons.straighten_rounded),
+              suffixIcon: IconButton(
+                tooltip: 'Pilih UOM',
+                onPressed: row.itemCode == null || row.itemCode!.trim().isEmpty
+                    ? null
+                    : () => _selectRowUom(row),
+                icon: const Icon(Icons.arrow_drop_down_rounded),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          TextFormField(
             controller: row.rateController,
             readOnly: true,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -3367,6 +3630,7 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
           const SizedBox(height: 10),
           _ItemSubtotalSummary(
             qty: _itemQty(row.qtyController.text),
+            uom: row.uom,
             rate: _itemRate(row.rateController.text),
             discount: _itemDiscount(row.discountController.text),
             effectiveRate: _effectiveItemRate(
@@ -4198,6 +4462,42 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
                       ),
                       const SizedBox(height: 10),
                       TextFormField(
+                        key: ValueKey(
+                          'primary-uom-$_selectedItemCode-$_primaryUom',
+                        ),
+                        initialValue: _primaryUom.trim().isEmpty
+                            ? '-'
+                            : _primaryUom.trim(),
+                        readOnly: true,
+                        onTap: (_selectedItemCode ?? '').trim().isEmpty
+                            ? null
+                            : _selectPrimaryUom,
+                        decoration: InputDecoration(
+                          labelText: 'UOM',
+                          prefixIcon: const Icon(Icons.straighten_rounded),
+                          suffixIcon: IconButton(
+                            tooltip: 'Pilih UOM',
+                            onPressed: (_selectedItemCode ?? '').trim().isEmpty
+                                ? null
+                                : _selectPrimaryUom,
+                            icon: const Icon(Icons.arrow_drop_down_rounded),
+                          ),
+                          filled: true,
+                          fillColor: AppColors.background,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                            borderSide: BorderSide(
+                              color: AppColors.primary.withValues(alpha: 0.2),
+                            ),
+                          ),
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 12,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      TextFormField(
                         controller: _rateCtrl,
                         readOnly: true,
                         keyboardType: const TextInputType.numberWithOptions(
@@ -4293,6 +4593,7 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
                       const SizedBox(height: 10),
                       _ItemSubtotalSummary(
                         qty: _itemQty(_qtyCtrl.text),
+                        uom: _primaryUom,
                         rate: _itemRate(_rateCtrl.text),
                         discount: _itemDiscount(_discountCtrl.text),
                         effectiveRate: _effectiveItemRate(
@@ -4437,11 +4738,19 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
   }
 }
 
+class _ItemUomInfo {
+  final List<String> uoms;
+  final String defaultUom;
+
+  const _ItemUomInfo({required this.uoms, required this.defaultUom});
+}
+
 class _ItemOption {
   final String code;
   final String name;
+  final String uom;
 
-  _ItemOption({required this.code, required this.name});
+  _ItemOption({required this.code, required this.name, this.uom = ''});
 
   String get label => '$name - $code';
 }
@@ -4467,6 +4776,8 @@ class _CostCenterOption {
 
 class _AdditionalItemRow {
   String? itemCode;
+  String uom;
+  List<String> uomOptions;
   String? warehouse;
   final TextEditingController qtyController;
   final TextEditingController rateController;
@@ -4482,7 +4793,11 @@ class _AdditionalItemRow {
     String discount = '0',
     String description = '',
     this.warehouse,
-  }) : qtyController = TextEditingController(text: qty),
+    String uom = '',
+    List<String> uomOptions = const [],
+  }) : uom = uom.trim(),
+       uomOptions = List<String>.of(uomOptions),
+       qtyController = TextEditingController(text: qty),
        rateController = TextEditingController(text: rate),
        discountController = TextEditingController(text: discount),
        descriptionController = TextEditingController(text: description),
@@ -4549,6 +4864,7 @@ class _SalesOrderNotedCard extends StatelessWidget {
 
 class _ItemSubtotalSummary extends StatelessWidget {
   final double qty;
+  final String uom;
   final double rate;
   final double discount;
   final double effectiveRate;
@@ -4557,6 +4873,7 @@ class _ItemSubtotalSummary extends StatelessWidget {
 
   const _ItemSubtotalSummary({
     required this.qty,
+    this.uom = '',
     required this.rate,
     required this.discount,
     required this.effectiveRate,
@@ -4566,9 +4883,10 @@ class _ItemSubtotalSummary extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final qtyLabel = qty == qty.roundToDouble()
+    final qtyNumber = qty == qty.roundToDouble()
         ? qty.toInt().toString()
         : qty.toStringAsFixed(2);
+    final qtyLabel = uom.trim().isEmpty ? qtyNumber : '$qtyNumber ${uom.trim()}';
     final notes = <String>[
       'Harga asli Rp ${formatCurrency(rate)}',
       if (discount > 0) 'Diskon per item Rp ${formatCurrency(discount)}',

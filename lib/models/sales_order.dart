@@ -24,6 +24,7 @@ class SalesOrderItem {
   final String costCenter;
   final String deliveryDate;
   final String description;
+  final String uom;
 
   SalesOrderItem({
     required this.itemCode,
@@ -36,6 +37,7 @@ class SalesOrderItem {
     this.costCenter = '',
     this.deliveryDate = '',
     this.description = '',
+    this.uom = '',
   });
 
   factory SalesOrderItem.fromJson(Map<String, dynamic> json) {
@@ -54,6 +56,7 @@ class SalesOrderItem {
       costCenter: json['cost_center']?.toString() ?? '',
       deliveryDate: json['delivery_date']?.toString() ?? '',
       description: _plainText(json['description']),
+      uom: json['uom']?.toString() ?? json['stock_uom']?.toString() ?? '',
     );
   }
 }

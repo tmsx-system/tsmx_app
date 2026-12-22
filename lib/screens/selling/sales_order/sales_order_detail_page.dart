@@ -198,7 +198,9 @@ class _SalesOrderDetailPageState extends State<SalesOrderDetailPage> {
                           (item) => SellingDetailItem(
                             title: item.itemName,
                             subtitle: item.itemCode,
-                            qty: '${item.qty}',
+                            qty: item.uom.trim().isEmpty
+                                ? '${item.qty}'
+                                : '${item.qty} ${item.uom.trim()}',
                             rate: 'Rp ${formatErpCurrency(item.rate)}',
                             discount:
                                 'Rp ${formatErpCurrency(item.discountAmount)}',
