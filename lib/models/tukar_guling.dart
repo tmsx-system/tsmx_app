@@ -280,8 +280,7 @@ class TukarGulingDraft {
       'customer': customer.trim(),
       if (customerName.trim().isNotEmpty)
         meta.customerNameField: customerName.trim(),
-      if (!isFinal && keterangan.trim().isNotEmpty)
-        'keterangan': keterangan.trim(),
+      'keterangan': keterangan.trim(),
       if (deliveryDate != null)
         'tanggal_pengiriman':
             '${deliveryDate!.year.toString().padLeft(4, '0')}-'

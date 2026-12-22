@@ -299,6 +299,12 @@ class _CreateTukarGulingScreenState extends State<CreateTukarGulingScreen> {
       _postingDate.toIso8601String(),
       _deliveryDate?.toIso8601String() ?? '',
       _deliveryNote ?? '',
+      _totalKg.toString(),
+      _totalBox.toString(),
+      _sisaKg.toString(),
+      for (final row in _usedRemainders)
+        [row.sourceFinal, row.itemCode, row.qtyKg, row.stockUom].join('|'),
+      for (final row in _balances) [row.itemCode, row.qtyKg].join('|'),
       for (final claim in _claims)
         [
           claim.itemCode ?? '',
@@ -532,7 +538,7 @@ class _CreateTukarGulingScreenState extends State<CreateTukarGulingScreen> {
         jenisInput: _isFinal ? 'Final' : 'Pengajuan',
         sumberInput: _sumberInput,
         metodeFinal: _isFinal ? _metode : '',
-        keterangan: _isFinal ? '' : _keteranganCtrl.text,
+        keterangan: _keteranganCtrl.text,
         deliveryDate: _isHarian || _isFinal ? _deliveryDate : null,
         deliveryNote: _isHarian ? (_deliveryNote ?? '') : '',
         totalKg: _isHarian
@@ -596,7 +602,9 @@ class _CreateTukarGulingScreenState extends State<CreateTukarGulingScreen> {
       final String savedName;
       final bool createdNew;
       if (existing != null) {
-        if (!unchanged) await state.update(existing, draft);
+        if (!unchanged) {
+          await state.update(existing, draft);
+        }
         savedName = existing;
         createdNew = false;
       } else {
@@ -1034,23 +1042,21 @@ class _CreateTukarGulingScreenState extends State<CreateTukarGulingScreen> {
                       onRemove: (index) =>
                           setState(() => _photos.removeAt(index)),
                     ),
-                    if (!_isFinal) ...[
-                      const SizedBox(height: 12),
-                      _section(
-                        title: 'Keterangan',
-                        children: [
-                          TextFormField(
-                            controller: _keteranganCtrl,
-                            minLines: 2,
-                            maxLines: 4,
-                            decoration: _decoration(
-                              'Keterangan',
-                              hint: 'Catatan (opsional)',
-                            ),
+                    const SizedBox(height: 12),
+                    _section(
+                      title: 'Keterangan',
+                      children: [
+                        TextFormField(
+                          controller: _keteranganCtrl,
+                          minLines: 2,
+                          maxLines: 4,
+                          decoration: _decoration(
+                            'Keterangan',
+                            hint: 'Catatan (opsional)',
                           ),
-                        ],
-                      ),
-                    ],
+                        ),
+                      ],
+                    ),
                   ],
                   if (_error != null) ...[
                     const SizedBox(height: 12),

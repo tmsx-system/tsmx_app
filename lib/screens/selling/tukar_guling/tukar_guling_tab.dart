@@ -396,7 +396,7 @@ class _TukarGulingTabState extends State<TukarGulingTab> {
             SellingDetailInfo(label: 'Dibuat oleh', value: createdBy),
           if (jenis.toLowerCase() != 'final' && stockEntry.isNotEmpty)
             SellingDetailInfo(label: 'Stock Entry', value: stockEntry),
-          if (!isFinal && keterangan.isNotEmpty)
+          if (keterangan.isNotEmpty)
             SellingDetailInfo(label: 'Keterangan', value: keterangan),
         ],
         itemsTitle: !isFinal
