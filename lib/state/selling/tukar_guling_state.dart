@@ -1,4 +1,3 @@
-import '../../models/spg_workspace.dart';
 import '../../models/tukar_guling.dart';
 import '../../services/frappe_service.dart';
 import '../../utils/date_range_presets.dart';
@@ -176,27 +175,8 @@ class TukarGulingState extends AppStateProxyNotifier {
 
   /// Sales sees customers on their Sales Team and on their SPG Assignment.
   /// SPG sees only customers assigned to that employee.
-  Future<Set<String>?> _scopedCustomerIds() async {
-    if (appState.mobileAccess.isSpg) {
-      final scope = await appState.fetchSpgAssignmentScope(ignoreDates: true);
-      return {
-        for (final row in scope.rows)
-          if (row.customer.trim().isNotEmpty) row.customer.trim(),
-      };
-    }
-    if (!appState.mobileAccess.shouldScopeSalesData) return null;
-    final customers = await appState.fetchSalesCustomers();
-    var assignmentRows = const <SpgAssignmentRow>[];
-    try {
-      final scope = await appState.fetchSpgAssignmentScope(ignoreDates: true);
-      assignmentRows = scope.rows;
-    } catch (_) {}
-    return {
-      for (final customer in customers)
-        if (customer.id.trim().isNotEmpty) customer.id.trim(),
-      for (final row in assignmentRows)
-        if (row.customer.trim().isNotEmpty) row.customer.trim(),
-    };
+  Future<Set<String>?> _scopedCustomerIds() {
+    return appState.tukarGulingScopedCustomerIds();
   }
 
   /// Batch get_transitions from list rows (no full GET per row).

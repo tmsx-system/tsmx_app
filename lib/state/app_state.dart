@@ -2366,6 +2366,53 @@ class AppState with ChangeNotifier {
     ];
   }
 
+  /// Null means unrestricted. Empty set means this user has no Tukar Guling customers.
+  Future<Set<String>?> tukarGulingScopedCustomerIds() async {
+    if (mobileAccess.isSpg) {
+      final scope = await fetchSpgAssignmentScope(ignoreDates: true);
+      return {
+        for (final row in scope.rows)
+          if (row.customer.trim().isNotEmpty) row.customer.trim(),
+      };
+    }
+    if (!mobileAccess.shouldScopeSalesData) return null;
+    final customers = await fetchSalesCustomers();
+    var assignmentRows = const <SpgAssignmentRow>[];
+    try {
+      final scope = await fetchSpgAssignmentScope(ignoreDates: true);
+      assignmentRows = scope.rows;
+    } catch (_) {}
+    return {
+      for (final customer in customers)
+        if (customer.id.trim().isNotEmpty) customer.id.trim(),
+      for (final row in assignmentRows)
+        if (row.customer.trim().isNotEmpty) row.customer.trim(),
+    };
+  }
+
+  Future<List<ErpApprovalTodo>> filterTukarGulingTodosForCurrentUser(
+    List<ErpApprovalTodo> todos,
+  ) async {
+    if (!todos.any((todo) => todo.doctype == 'Tukar Guling')) return todos;
+    Set<String>? scoped;
+    try {
+      scoped = await tukarGulingScopedCustomerIds();
+    } catch (_) {
+      if (mobileAccess.isSpg || mobileAccess.shouldScopeSalesData) {
+        scoped = <String>{};
+      } else {
+        return todos;
+      }
+    }
+    if (scoped == null) return todos;
+    return [
+      for (final todo in todos)
+        if (todo.doctype != 'Tukar Guling' ||
+            scoped.contains(todo.party.trim()))
+          todo,
+    ];
+  }
+
   Future<List<T>> _filterSalesDocumentsByCurrentSalesPerson<T>({
     required String doctype,
     required List<T> docs,
@@ -10783,7 +10830,8 @@ class AppState with ChangeNotifier {
               ),
             )
             .toList(growable: false);
-        _setApprovalTodoSnapshot(filtered);
+        final scoped = await filterTukarGulingTodosForCurrentUser(filtered);
+        _setApprovalTodoSnapshot(scoped);
         return cachedApprovalTodos;
       }
     }
@@ -10795,10 +10843,11 @@ class AppState with ChangeNotifier {
     _approvalTodoFetchInFlight = request;
     try {
       final todos = await request;
-      _setApprovalTodoSnapshot(todos);
+      final scoped = await filterTukarGulingTodosForCurrentUser(todos);
+      _setApprovalTodoSnapshot(scoped);
       await _writeDbRowList(
         key,
-        todos.map(_approvalTodoToCacheJson).toList(growable: false),
+        scoped.map(_approvalTodoToCacheJson).toList(growable: false),
         ttl: _approvalTodoCacheTtl,
       );
       return cachedApprovalTodos;

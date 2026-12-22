@@ -26,6 +26,7 @@ class TodoState extends AppStateProxyNotifier {
   int _approvalTodoCount = 0;
   int _purchaseApprovalTodoCount = 0;
   Future<List<ErpApprovalTodo>>? _approvalTodoFetchInFlight;
+  Object? _approvalTodoProgressToken;
 
   String? get currentUser => appState.currentUser;
   List<ErpApprovalTodo> get cachedApprovalTodos =>
@@ -51,6 +52,7 @@ class TodoState extends AppStateProxyNotifier {
     _approvalTodoCount = 0;
     _purchaseApprovalTodoCount = 0;
     _approvalTodoFetchInFlight = null;
+    _approvalTodoProgressToken = null;
   }
 
   Future<List<ErpApprovalTodo>> fetchApprovalTodos({
@@ -58,7 +60,9 @@ class TodoState extends AppStateProxyNotifier {
     void Function(List<ErpApprovalTodo> rows)? onProgress,
   }) async {
     if (appState.isSampleMode) {
-      final todos = appState.cachedApprovalTodos;
+      final todos = await appState.filterTukarGulingTodosForCurrentUser(
+        appState.cachedApprovalTodos,
+      );
       _setApprovalTodoSnapshot(todos);
       onProgress?.call(cachedApprovalTodos);
       return cachedApprovalTodos;
@@ -67,17 +71,31 @@ class TodoState extends AppStateProxyNotifier {
     final inFlight = _approvalTodoFetchInFlight;
     if (inFlight != null) return inFlight;
 
-    final request = _approvalService.fetchApprovalTodos(
-      currentUser: currentUser,
-      forceRefresh: forceRefresh,
-      onProgress: (rows) {
-        _setApprovalTodoSnapshot(rows);
-        onProgress?.call(cachedApprovalTodos);
-      },
-    );
+    final progressToken = Object();
+    _approvalTodoProgressToken = progressToken;
+    final request = () async {
+      final rows = await _approvalService.fetchApprovalTodos(
+        currentUser: currentUser,
+        forceRefresh: forceRefresh,
+        onProgress: (partial) {
+          unawaited(() async {
+            final scoped = await appState.filterTukarGulingTodosForCurrentUser(
+              partial,
+            );
+            if (!identical(_approvalTodoProgressToken, progressToken)) return;
+            _setApprovalTodoSnapshot(scoped);
+            onProgress?.call(cachedApprovalTodos);
+          }());
+        },
+      );
+      return appState.filterTukarGulingTodosForCurrentUser(rows);
+    }();
     _approvalTodoFetchInFlight = request;
     try {
       final todos = await request;
+      if (identical(_approvalTodoProgressToken, progressToken)) {
+        _approvalTodoProgressToken = null;
+      }
       _setApprovalTodoSnapshot(todos);
       return cachedApprovalTodos;
     } finally {
