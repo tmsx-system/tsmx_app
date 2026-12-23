@@ -165,12 +165,14 @@ class DailySalesItemSummary {
   final String itemGroup;
   final double qty;
   final double amount;
+  final String uom;
 
   const DailySalesItemSummary({
     required this.itemLabel,
     this.itemGroup = '',
     required this.qty,
     required this.amount,
+    this.uom = '',
   });
 }
 

@@ -70,6 +70,20 @@ class SalesOverviewState extends AppStateProxyNotifier {
     );
   }
 
+  Future<List<SalesPersonCustomerRanking>> fetchTopCustomersFromSalesAnalytics({
+    required DateTime from,
+    required DateTime to,
+    String? company,
+    String basedOn = 'Sales Order',
+  }) {
+    return appState.fetchTopCustomersFromSalesAnalytics(
+      from: from,
+      to: to,
+      company: company,
+      basedOn: basedOn,
+    );
+  }
+
   Future<List<SalesPersonCustomerRanking>> fetchTopCustomersBySalesPerson({
     required DateTime from,
     required DateTime to,

@@ -2906,6 +2906,139 @@ class AppState with ChangeNotifier {
     return _collectionRankingRows(totals);
   }
 
+  Future<List<SalesPersonCustomerRanking>> fetchTopCustomersFromSalesAnalytics({
+    required DateTime from,
+    required DateTime to,
+    String? company,
+    String basedOn = 'Sales Order',
+    int? limit,
+  }) async {
+    await _frappeService.ensureLoggedIn();
+    final selectedCompany = company?.trim() ?? '';
+    final selectedBasedOn = switch (basedOn.trim()) {
+      'Delivery Note' => 'Delivery Note',
+      'Sales Invoice' => 'Sales Invoice',
+      _ => 'Sales Order',
+    };
+    final response = await _frappeService.callMethod(
+      'frappe.desk.query_report.run',
+      args: {
+        'report_name': 'Sales Analytics',
+        'filters': {
+          'tree_type': 'Customer',
+          'doc_type': selectedBasedOn,
+          'based_on': selectedBasedOn,
+          'value_quantity': 'Value',
+          'from_date': DateRangePresets.toFrappeDate(from),
+          'to_date': DateRangePresets.toFrappeDate(to),
+          if (selectedCompany.isNotEmpty) 'company': selectedCompany,
+          'range': 'Monthly',
+          'show_aggregate_value_from_subsidiary_companies': 0,
+        },
+        'ignore_prepared_report': true,
+        'are_default_filters': false,
+      },
+    );
+    final report = _queryReportPayload(response);
+    if (report == null) return const [];
+
+    final columns = _queryReportColumns(report['columns']);
+    final rows = _queryReportRows(report['result'] ?? report['data']);
+    final ranked = <SalesPersonCustomerRanking>[];
+    for (final row in rows) {
+      final mapped = _queryReportRowMap(row, columns);
+      if (mapped.isEmpty || _isQueryReportTotalRow(mapped)) continue;
+      final customer = _salesAnalyticsCustomerId(mapped);
+      if (customer.isEmpty) continue;
+      final amount = _salesAnalyticsCustomerAmount(mapped, columns);
+      if (amount <= 0) continue;
+      ranked.add(
+        SalesPersonCustomerRanking(
+          salesPerson: '',
+          customer: customer,
+          customerName: _salesAnalyticsCustomerName(mapped, customer),
+          amount: amount,
+          orderCount: 0,
+          rank: 0,
+        ),
+      );
+    }
+
+    ranked.sort((a, b) {
+      final amountComparison = b.amount.compareTo(a.amount);
+      if (amountComparison != 0) return amountComparison;
+      return a.customerName.compareTo(b.customerName);
+    });
+
+    final visible = limit == null ? ranked : ranked.take(limit).toList();
+    return [
+      for (var index = 0; index < visible.length; index++)
+        SalesPersonCustomerRanking(
+          salesPerson: visible[index].salesPerson,
+          customer: visible[index].customer,
+          customerName: visible[index].customerName,
+          amount: visible[index].amount,
+          orderCount: visible[index].orderCount,
+          rank: index + 1,
+        ),
+    ];
+  }
+
+  String _salesAnalyticsCustomerId(Map<String, dynamic> row) {
+    for (final key in const [
+      'entity',
+      'customer',
+      'name',
+      'Customer',
+    ]) {
+      final value = row[key]?.toString().trim() ?? '';
+      if (value.isNotEmpty && value.toLowerCase() != 'total') return value;
+    }
+    return '';
+  }
+
+  String _salesAnalyticsCustomerName(
+    Map<String, dynamic> row,
+    String customer,
+  ) {
+    for (final key in const [
+      'entity_name',
+      'customer_name',
+      'Customer Name',
+    ]) {
+      final value = row[key]?.toString().trim() ?? '';
+      if (value.isNotEmpty) return value;
+    }
+    return customer;
+  }
+
+  double _salesAnalyticsCustomerAmount(
+    Map<String, dynamic> row,
+    List<Map<String, dynamic>> columns,
+  ) {
+    final total = NumParse.asDouble(row['total'] ?? row['Total']);
+    if (total > 0) return total;
+    var amount = 0.0;
+    for (final column in columns) {
+      final fieldname =
+          column['fieldname']?.toString() ??
+          column['field']?.toString() ??
+          '';
+      if (fieldname.isEmpty) continue;
+      final label = (column['label']?.toString() ?? fieldname).toLowerCase();
+      if (label == 'total' || fieldname.toLowerCase() == 'total') {
+        final value = NumParse.asDouble(row[fieldname]);
+        if (value > 0) return value;
+      }
+      if (RegExp(
+        r'(jan|feb|mar|apr|may|mei|jun|jul|aug|agu|sep|oct|okt|nov|dec|des)',
+      ).hasMatch(label)) {
+        amount += NumParse.asDouble(row[fieldname]);
+      }
+    }
+    return amount;
+  }
+
   Future<List<SalesPersonCustomerRanking>> fetchTopCustomersBySalesPerson({
     DateTime? from,
     DateTime? to,
@@ -3133,18 +3266,22 @@ class AppState with ChangeNotifier {
         final qty = NumParse.asDouble(item['qty'] ?? item['stock_qty']);
         if (qty == 0) continue;
         final amount = _dailySalesItemAmount(item, qty);
+        final itemUom = item['uom']?.toString().trim() ?? '';
+        final stockUom = item['stock_uom']?.toString().trim() ?? '';
+        final uom = itemUom.isNotEmpty ? itemUom : stockUom;
 
         itemTotals
             .putIfAbsent(
               label,
               () => _DailySalesMutable(label, itemGroup: itemGroup),
             )
-            .add(qty: qty, amount: amount);
+            .add(qty: qty, amount: amount, uom: uom);
         customerBucket.add(
           label: label,
           itemGroup: itemGroup,
           qty: qty,
           amount: amount,
+          uom: uom,
         );
       }
     }
@@ -13185,12 +13322,21 @@ class _DailySalesMutable {
   final String itemGroup;
   double qty = 0;
   double amount = 0;
+  String _uom = '';
+  bool _mixedUom = false;
 
   _DailySalesMutable(this.label, {this.itemGroup = ''});
 
-  void add({required double qty, required double amount}) {
+  void add({required double qty, required double amount, String uom = ''}) {
     this.qty += qty;
     this.amount += amount;
+    final nextUom = uom.trim();
+    if (nextUom.isEmpty) return;
+    if (_uom.isEmpty) {
+      _uom = nextUom;
+      return;
+    }
+    if (_uom != nextUom) _mixedUom = true;
   }
 
   DailySalesItemSummary toSummary() {
@@ -13199,6 +13345,7 @@ class _DailySalesMutable {
       itemGroup: itemGroup,
       qty: qty,
       amount: amount,
+      uom: _mixedUom ? '' : _uom,
     );
   }
 }
@@ -13214,13 +13361,14 @@ class _DailyCustomerMutable {
     required String itemGroup,
     required double qty,
     required double amount,
+    String uom = '',
   }) {
     _items
         .putIfAbsent(
           label,
           () => _DailySalesMutable(label, itemGroup: itemGroup),
         )
-        .add(qty: qty, amount: amount);
+        .add(qty: qty, amount: amount, uom: uom);
   }
 
   DailySalesCustomerSummary toSummary() {

@@ -53,12 +53,9 @@ class _SalesOverviewTabState extends State<SalesOverviewTab> {
   bool _dailyReportLoading = true;
   int _dailyRequestVersion = 0;
   String? _dailyReportError;
-  List<SalesPersonCustomerRanking> _topCustomers = const [];
   List<CollectionRanking> _ranking = const [];
-  bool _topCustomersLoading = true;
   bool _rankingLoading = true;
   int _rankingRequestVersion = 0;
-  String? _topCustomersError;
   String? _rankingError;
 
   @override
@@ -110,18 +107,9 @@ class _SalesOverviewTabState extends State<SalesOverviewTab> {
   String _dailyCacheKey(SalesOverviewState state, _DailySalesDocType type) {
     return [
       _salesOverviewCachePrefix,
-      'daily',
+      'daily_uom',
       _scopeKey(state),
       type.name,
-      _periodKey,
-    ].join('|');
-  }
-
-  String _topCustomersCacheKey(SalesOverviewState state) {
-    return [
-      _salesOverviewCachePrefix,
-      'top_customers',
-      _scopeKey(state),
       _periodKey,
     ].join('|');
   }
@@ -285,92 +273,28 @@ class _SalesOverviewTabState extends State<SalesOverviewTab> {
   Future<void> _loadRanking({bool forceRemote = false}) async {
     final requestVersion = ++_rankingRequestVersion;
     final state = context.read<SalesOverviewState>();
-    final canViewTopCustomers = _canViewTopCustomers(state);
     final canViewRanking = _canViewRanking(state);
-    if (!canViewTopCustomers && !canViewRanking) {
+    if (!canViewRanking) {
       if (mounted) {
         setState(() {
-          _topCustomers = const [];
           _ranking = const [];
-          _topCustomersLoading = false;
           _rankingLoading = false;
-          _topCustomersError = null;
           _rankingError = null;
         });
       }
       return;
     }
     setState(() {
-      _topCustomersLoading = canViewTopCustomers;
       _rankingLoading = canViewRanking;
-      _topCustomersError = null;
       _rankingError = null;
     });
     final parentSalesPerson = _selectedParentSalesPerson(state);
-    await Future.wait([
-      if (canViewTopCustomers)
-        _loadTopCustomers(
-          state: state,
-          requestVersion: requestVersion,
-          parentSalesPerson: parentSalesPerson,
-          forceRemote: forceRemote,
-        ),
-      if (canViewRanking)
-        _loadCollectionRanking(
-          state: state,
-          requestVersion: requestVersion,
-          parentSalesPerson: parentSalesPerson,
-          forceRemote: forceRemote,
-        ),
-    ]);
-  }
-
-  Future<void> _loadTopCustomers({
-    required SalesOverviewState state,
-    required int requestVersion,
-    required String? parentSalesPerson,
-    bool forceRemote = false,
-  }) async {
-    final cacheKey = _topCustomersCacheKey(state);
-    if (!forceRemote) {
-      final cached = await _readTopCustomers(cacheKey);
-      if (cached != null &&
-          mounted &&
-          requestVersion == _rankingRequestVersion) {
-        if (cached.isNotEmpty) {
-          setState(() {
-            _topCustomers = cached;
-            _topCustomersError = null;
-            _topCustomersLoading = false;
-          });
-          return;
-        }
-      }
-    }
-    try {
-      final topCustomers = await state.fetchTopCustomersBySalesPerson(
-        from: _periodStart,
-        to: _periodEnd,
-        scopeToCurrentSales: state.mobileAccess.shouldScopeSalesData,
-        salesPerson: state.mobileAccess.shouldScopeSalesData
-            ? state.currentSalesPerson
-            : null,
-        parentSalesPerson: parentSalesPerson,
-        company: _selectedCompany,
-      );
-      if (mounted && requestVersion == _rankingRequestVersion) {
-        await _writeTopCustomers(cacheKey, topCustomers);
-        setState(() => _topCustomers = topCustomers);
-      }
-    } catch (error) {
-      if (mounted && requestVersion == _rankingRequestVersion) {
-        setState(() => _topCustomersError = error.toString());
-      }
-    } finally {
-      if (mounted && requestVersion == _rankingRequestVersion) {
-        setState(() => _topCustomersLoading = false);
-      }
-    }
+    await _loadCollectionRanking(
+      state: state,
+      requestVersion: requestVersion,
+      parentSalesPerson: parentSalesPerson,
+      forceRemote: forceRemote,
+    );
   }
 
   Future<void> _loadCollectionRanking({
@@ -443,31 +367,6 @@ class _SalesOverviewTabState extends State<SalesOverviewTab> {
     );
   }
 
-  Future<List<SalesPersonCustomerRanking>?> _readTopCustomers(
-    String key,
-  ) async {
-    final json = await LocalAppDatabase.instance.readJson(key);
-    final rows = json?['rows'];
-    if (rows is! List) return null;
-    try {
-      return rows
-          .whereType<Map>()
-          .map((row) => _topCustomerFromJson(Map<String, dynamic>.from(row)))
-          .toList();
-    } catch (_) {
-      return null;
-    }
-  }
-
-  Future<void> _writeTopCustomers(
-    String key,
-    List<SalesPersonCustomerRanking> rows,
-  ) {
-    return LocalAppDatabase.instance.writeJson(key, {
-      'rows': rows.map(_topCustomerToJson).toList(),
-    }, ttl: _salesOverviewCacheTtl);
-  }
-
   Future<List<CollectionRanking>?> _readCollectionRanking(String key) async {
     final json = await LocalAppDatabase.instance.readJson(key);
     final rows = json?['rows'];
@@ -534,6 +433,7 @@ class _SalesOverviewTabState extends State<SalesOverviewTab> {
       itemGroup: json['item_group']?.toString() ?? '',
       qty: NumParse.asDouble(json['qty']),
       amount: NumParse.asDouble(json['amount']),
+      uom: json['uom']?.toString() ?? '',
     );
   }
 
@@ -543,6 +443,7 @@ class _SalesOverviewTabState extends State<SalesOverviewTab> {
       'item_group': item.itemGroup,
       'qty': item.qty,
       'amount': item.amount,
+      'uom': item.uom,
     };
   }
 
@@ -572,28 +473,6 @@ class _SalesOverviewTabState extends State<SalesOverviewTab> {
     };
   }
 
-  SalesPersonCustomerRanking _topCustomerFromJson(Map<String, dynamic> json) {
-    return SalesPersonCustomerRanking(
-      salesPerson: json['sales_person']?.toString() ?? '',
-      customer: json['customer']?.toString() ?? '',
-      customerName: json['customer_name']?.toString() ?? '',
-      amount: NumParse.asDouble(json['amount']),
-      orderCount: NumParse.asInt(json['order_count']),
-      rank: NumParse.asInt(json['rank']),
-    );
-  }
-
-  Map<String, dynamic> _topCustomerToJson(SalesPersonCustomerRanking row) {
-    return {
-      'sales_person': row.salesPerson,
-      'customer': row.customer,
-      'customer_name': row.customerName,
-      'amount': row.amount,
-      'order_count': row.orderCount,
-      'rank': row.rank,
-    };
-  }
-
   CollectionRanking _collectionRankingFromJson(Map<String, dynamic> json) {
     return CollectionRanking(
       salesPerson: json['sales_person']?.toString() ?? '',
@@ -612,10 +491,6 @@ class _SalesOverviewTabState extends State<SalesOverviewTab> {
 
   bool _canViewRanking(SalesOverviewState state) {
     return state.isSalesManagerRole || state.mobileAccess.isAdministrator;
-  }
-
-  bool _canViewTopCustomers(SalesOverviewState state) {
-    return state.canUseSales;
   }
 
   String? _selectedParentSalesPerson(SalesOverviewState state) {
@@ -717,6 +592,7 @@ class _SalesOverviewTabState extends State<SalesOverviewTab> {
           customer.customer,
           item.itemLabel,
           item.qty,
+          item.uom,
           item.amount,
           '',
         ]);
@@ -725,6 +601,7 @@ class _SalesOverviewTabState extends State<SalesOverviewTab> {
         customer.customer,
         'TOTAL CUSTOMER',
         customerQty,
+        '',
         '',
         customer.totalAmount,
       ]);
@@ -743,38 +620,26 @@ class _SalesOverviewTabState extends State<SalesOverviewTab> {
       ],
       ['Sales Group', _selectedSalesGroupLabel],
       [],
-      ['Item Group', 'Item', 'Qty', 'Omzet'],
+      ['Item Group', 'Item', 'Qty', 'UOM', 'Omzet'],
       ..._sortedDailyItems().map(
-        (item) => [item.itemGroup, item.itemLabel, item.qty, item.amount],
+        (item) => [
+          item.itemGroup,
+          item.itemLabel,
+          item.qty,
+          item.uom,
+          item.amount,
+        ],
       ),
-      ['TOTAL SALES', _dailyReport.totalQty, _dailyReport.totalAmount],
-      [],
-      ['Customer', 'Item', 'Qty', 'Omzet Item', 'Total Customer'],
-      ..._dailyCustomerExportRows(),
-    ]);
-  }
-
-  Future<void> _exportTopCustomers() {
-    return _shareCsv('top_10_customer_$_dateFileLabel.csv', [
       [
-        'Company',
-        _selectedCompany.isEmpty ? 'Semua perusahaan' : _selectedCompany,
+        'TOTAL SALES',
+        '',
+        _dailyReport.totalQty,
+        '',
+        _dailyReport.totalAmount,
       ],
-      ['Tanggal', _dateFileLabel],
-      ['Sales Group', _selectedSalesGroupLabel],
       [],
-      ['Rank', 'Sales Person', 'Customer', 'Jumlah SO', 'Nilai'],
-      ..._topCustomers
-          .take(10)
-          .map(
-            (row) => [
-              row.rank,
-              row.salesPerson,
-              row.customerName,
-              row.orderCount,
-              row.amount,
-            ],
-          ),
+      ['Customer', 'Item', 'Qty', 'UOM', 'Omzet Item', 'Total Customer'],
+      ..._dailyCustomerExportRows(),
     ]);
   }
 
@@ -795,11 +660,7 @@ class _SalesOverviewTabState extends State<SalesOverviewTab> {
   @override
   Widget build(BuildContext context) {
     final state = context.watch<SalesOverviewState>();
-    final canViewTopCustomers = _canViewTopCustomers(state);
     final canViewRanking = _canViewRanking(state);
-    final topCustomerSubtitle = state.mobileAccess.shouldScopeSalesData
-        ? 'Customer terbesar milik Sales Person login'
-        : 'Customer terbesar dari nilai Sales Order';
     return RefreshIndicator(
       onRefresh: () async {
         await state.refreshDataForCurrentRole();
@@ -827,45 +688,6 @@ class _SalesOverviewTabState extends State<SalesOverviewTab> {
               onTypeChanged: _setDailyDocType,
               onSortChanged: (sort) => setState(() => _dailySort = sort),
               onExport: _exportDailyReport,
-            ),
-          ],
-
-          if (canViewTopCustomers) ...[
-            SalesUi.gap(18),
-            SalesInfoCard(
-              padding: const EdgeInsets.all(14),
-              accent: _salesGreen,
-              child: Column(
-                children: [
-                  CollectionSectionHeader(
-                    title: 'Top 10 Customer per Sales Person',
-                    subtitle: topCustomerSubtitle,
-                    icon: Icons.groups_2_rounded,
-                    trailing: IconButton.filledTonal(
-                      tooltip: 'Export CSV',
-                      onPressed: _topCustomersLoading
-                          ? null
-                          : _exportTopCustomers,
-                      icon: const Icon(Icons.file_download_outlined),
-                    ),
-                  ),
-                  SalesUi.gap(10),
-                  if (_topCustomersLoading)
-                    const LinearProgressIndicator()
-                  else if (_topCustomersError != null)
-                    ErpErrorBox(message: _topCustomersError!)
-                  else if (_topCustomers.isEmpty)
-                    const ErpEmptyState(
-                      title: 'Belum ada customer pada periode ini',
-                      message:
-                          'Top customer dibaca dari Sales Team pada Sales Order sesuai periode.',
-                    )
-                  else
-                    ..._topCustomers
-                        .take(10)
-                        .map((row) => _TopCustomerCard(row: row)),
-                ],
-              ),
             ),
           ],
 
@@ -1541,7 +1363,7 @@ class _DailyItemSummaryTable extends StatelessWidget {
           ...items.map(
             (item) => _DailySummaryRow(
               item: item.itemLabel,
-              qty: _formatQty(item.qty),
+              qty: _formatQtyWithUom(item.qty, item.uom),
               amount: 'Rp ${formatErpCurrency(item.amount)}',
             ),
           ),
@@ -1589,6 +1411,7 @@ class _DailySummaryRow extends StatelessWidget {
         children: [
           Expanded(flex: 2, child: Text(item, style: style)),
           Expanded(
+            flex: 2,
             child: Text(qty, textAlign: TextAlign.right, style: style),
           ),
           Expanded(
@@ -1643,7 +1466,7 @@ class _DailyCustomerSalesCard extends StatelessWidget {
                     ),
                   ),
                   Text(
-                    _formatQty(item.qty),
+                    _formatQtyWithUom(item.qty, item.uom),
                     style: const TextStyle(
                       color: AppColors.navy,
                       fontWeight: FontWeight.w900,
@@ -1675,72 +1498,11 @@ String _formatQty(double value) {
   return fixed.replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => '.');
 }
 
-class _TopCustomerCard extends StatelessWidget {
-  const _TopCustomerCard({required this.row});
-
-  final SalesPersonCustomerRanking row;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 10),
-      decoration: const BoxDecoration(
-        border: Border(bottom: BorderSide(color: AppColors.border)),
-      ),
-      child: Row(
-        children: [
-          CircleAvatar(
-            radius: 18,
-            backgroundColor: row.rank <= 3
-                ? _salesGreen.withValues(alpha: 0.16)
-                : _salesGreen.withValues(alpha: 0.10),
-            foregroundColor: _salesGreen,
-            child: Text(
-              '${row.rank}',
-              style: const TextStyle(fontWeight: FontWeight.w900),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  row.customerName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: AppColors.navy,
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  '${row.salesPerson} | ${row.orderCount} SO',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: AppColors.slate,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 10),
-          Text(
-            'Rp ${formatErpCurrency(row.amount)}',
-            textAlign: TextAlign.right,
-            style: const TextStyle(
-              color: _salesGreen,
-              fontWeight: FontWeight.w900,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+String _formatQtyWithUom(double qty, String uom) {
+  final qtyText = _formatQty(qty);
+  final resolvedUom = uom.trim();
+  if (resolvedUom.isEmpty) return qtyText;
+  return '$qtyText $resolvedUom';
 }
 
 class _CollectionRankingRow extends StatelessWidget {
