@@ -59,6 +59,11 @@ class SalesOverviewState extends AppStateProxyNotifier {
     String? salesPerson,
     String? parentSalesPerson,
     String? company,
+    String? itemGroup,
+    String? brand,
+    String? customer,
+    String? territory,
+    bool showReturnEntries = false,
   }) {
     return appState.fetchDailySalesReport(
       doctype: doctype,
@@ -67,7 +72,23 @@ class SalesOverviewState extends AppStateProxyNotifier {
       salesPerson: salesPerson,
       parentSalesPerson: parentSalesPerson,
       company: company,
+      itemGroup: itemGroup,
+      brand: brand,
+      customer: customer,
+      territory: territory,
+      showReturnEntries: showReturnEntries,
     );
+  }
+
+  Future<List<String>> searchSellingFilterNames({
+    required String doctype,
+    String query = '',
+  }) {
+    return appState.searchSellingFilterNames(doctype: doctype, query: query);
+  }
+
+  Future<List<SalesCustomerOption>> searchSalesCustomers(String query) {
+    return appState.searchSalesCustomers(query);
   }
 
   Future<List<SalesPersonCustomerRanking>> fetchTopCustomersFromSalesAnalytics({

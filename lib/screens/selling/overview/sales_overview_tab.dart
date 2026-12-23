@@ -41,11 +41,22 @@ class SalesOverviewTab extends StatefulWidget {
 }
 
 class _SalesOverviewTabState extends State<SalesOverviewTab> {
-  DateTime _filterDate = DateTime.now();
+  DateTime _fromDate = DateTime(DateTime.now().year, DateTime.now().month, 1);
+  DateTime _toDate = DateTime(DateTime.now().year, DateTime.now().month + 1, 0);
   String _selectedCompany = '';
   List<String> _companyOptions = const [];
-  String _selectedSalesGroup = 'all';
+  String _selectedSalesPerson = 'all';
+  List<String> _salesPersonOptions = const [];
   List<String> _salesGroupOptions = const [];
+  String _selectedItemGroup = '';
+  List<String> _itemGroupOptions = const [];
+  String _selectedBrand = '';
+  List<String> _brandOptions = const [];
+  String _selectedCustomer = '';
+  String _selectedCustomerName = '';
+  String _selectedTerritory = '';
+  List<String> _territoryOptions = const [];
+  bool _showReturnEntries = false;
   bool _filterLoading = true;
   _DailySalesDocType _dailyDocType = _DailySalesDocType.salesOrder;
   _DailySalesSort _dailySort = _DailySalesSort.amount;
@@ -84,30 +95,36 @@ class _SalesOverviewTabState extends State<SalesOverviewTab> {
   static const String _salesOverviewCachePrefix = 'sales_overview';
 
   DateTime get _periodStart =>
-      DateTime(_filterDate.year, _filterDate.month, _filterDate.day);
+      DateTime(_fromDate.year, _fromDate.month, _fromDate.day);
 
-  DateTime get _periodEnd => _periodStart;
+  DateTime get _periodEnd => DateTime(_toDate.year, _toDate.month, _toDate.day);
 
-  String get _periodKey =>
-      '${_filterDate.year}-${_filterDate.month.toString().padLeft(2, '0')}-${_filterDate.day.toString().padLeft(2, '0')}';
+  String get _periodKey => '${_dayKey(_fromDate)}_${_dayKey(_toDate)}';
+
+  String _dayKey(DateTime date) =>
+      '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
 
   String _scopeKey(SalesOverviewState state) {
     final salesPerson = state.mobileAccess.shouldScopeSalesData
         ? state.currentSalesPerson ?? ''
-        : '';
+        : _selectedSalesPerson.trim();
     return [
       state.selectedSiteBaseUrl.trim(),
       state.currentUser?.trim() ?? '',
       _selectedCompany.trim(),
-      _selectedSalesGroup.trim(),
       salesPerson,
+      _selectedItemGroup.trim(),
+      _selectedBrand.trim(),
+      _selectedCustomer.trim(),
+      _selectedTerritory.trim(),
+      _showReturnEntries ? 'returns' : 'sales',
     ].join('|');
   }
 
   String _dailyCacheKey(SalesOverviewState state, _DailySalesDocType type) {
     return [
       _salesOverviewCachePrefix,
-      'daily_uom',
+      'spwts_range',
       _scopeKey(state),
       type.name,
       _periodKey,
@@ -144,11 +161,12 @@ class _SalesOverviewTabState extends State<SalesOverviewTab> {
         _selectedCompany = state.sellingCompanyFilter.trim().isNotEmpty
             ? state.sellingCompanyFilter
             : state.preferredCompany(_companyOptions) ?? '';
-        _selectedSalesGroup = state.currentSalesPerson ?? 'all';
-        _salesGroupOptions = [
+        _selectedSalesPerson = state.currentSalesPerson ?? 'all';
+        _salesPersonOptions = [
           if (state.currentSalesPerson?.isNotEmpty == true)
             state.currentSalesPerson!,
         ];
+        _salesGroupOptions = const [];
       } else {
         await state.loadSellingFilterOptions();
         _companyOptions = state.sellingCompanies;
@@ -156,20 +174,44 @@ class _SalesOverviewTabState extends State<SalesOverviewTab> {
             ? state.sellingCompanyFilter
             : state.preferredCompany(_companyOptions) ?? '';
         _salesGroupOptions = state.sellingSalesGroups;
-        if (_selectedSalesGroup != 'all' &&
-            !_salesGroupOptions.contains(_selectedSalesGroup)) {
-          _selectedSalesGroup = 'all';
+        _salesPersonOptions = await _loadSalesPersonOptions(state);
+        if (_selectedSalesPerson != 'all' &&
+            !_salesPersonOptions.contains(_selectedSalesPerson) &&
+            !_salesGroupOptions.contains(_selectedSalesPerson)) {
+          _selectedSalesPerson = 'all';
         }
       }
+      _itemGroupOptions = await _loadNamedOptions(state, 'Item Group');
+      _brandOptions = await _loadNamedOptions(state, 'Brand');
+      _territoryOptions = await _loadNamedOptions(state, 'Territory');
     } catch (_) {
       _companyOptions = const [];
-      _salesGroupOptions = [
+      _salesPersonOptions = [
         if (state.currentSalesPerson?.isNotEmpty == true)
           state.currentSalesPerson!,
       ];
     } finally {
       if (mounted) setState(() => _filterLoading = false);
     }
+  }
+
+  Future<List<String>> _loadNamedOptions(
+    SalesOverviewState state,
+    String doctype,
+  ) async {
+    try {
+      return await state.searchSellingFilterNames(doctype: doctype);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<List<String>> _loadSalesPersonOptions(SalesOverviewState state) async {
+    final names = <String>{
+      ..._salesGroupOptions,
+      ...await _loadNamedOptions(state, 'Sales Person'),
+    }.toList()..sort();
+    return names;
   }
 
   Future<void> _loadDailyReport({bool forceRemote = false}) async {
@@ -208,11 +250,13 @@ class _SalesOverviewTabState extends State<SalesOverviewTab> {
         doctype: _dailyDoctype,
         from: _periodStart,
         to: _periodEnd,
-        salesPerson: state.mobileAccess.shouldScopeSalesData
-            ? state.currentSalesPerson
-            : null,
-        parentSalesPerson: _selectedParentSalesPerson(state),
+        salesPerson: _selectedReportSalesPerson(state),
         company: _selectedCompany,
+        itemGroup: _selectedItemGroup,
+        brand: _selectedBrand,
+        customer: _selectedCustomer,
+        territory: _selectedTerritory,
+        showReturnEntries: _showReturnEntries,
       );
       if (mounted && requestVersion == _dailyRequestVersion) {
         await _writeDailyReport(cacheKey, report);
@@ -249,11 +293,21 @@ class _SalesOverviewTabState extends State<SalesOverviewTab> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
       ),
       builder: (context) => _SalesOverviewFilterSheet(
-        initialDate: _filterDate,
+        initialFrom: _fromDate,
+        initialTo: _toDate,
         initialCompany: _selectedCompany,
-        initialSalesGroup: _selectedSalesGroup,
+        initialSalesPerson: _selectedSalesPerson,
+        initialItemGroup: _selectedItemGroup,
+        initialBrand: _selectedBrand,
+        initialCustomer: _selectedCustomer,
+        initialCustomerName: _selectedCustomerName,
+        initialTerritory: _selectedTerritory,
+        initialShowReturnEntries: _showReturnEntries,
         companies: _companyOptions,
-        salesGroups: _salesGroupOptions,
+        salesPersons: _salesPersonOptions,
+        itemGroups: _itemGroupOptions,
+        brands: _brandOptions,
+        territories: _territoryOptions,
         lockSalesPerson: context
             .read<SalesOverviewState>()
             .mobileAccess
@@ -263,9 +317,16 @@ class _SalesOverviewTabState extends State<SalesOverviewTab> {
     );
     if (result == null || !mounted) return;
     setState(() {
-      _filterDate = result.date;
+      _fromDate = result.from;
+      _toDate = result.to;
       _selectedCompany = result.company;
-      _selectedSalesGroup = result.salesGroup;
+      _selectedSalesPerson = result.salesPerson;
+      _selectedItemGroup = result.itemGroup;
+      _selectedBrand = result.brand;
+      _selectedCustomer = result.customer;
+      _selectedCustomerName = result.customerName;
+      _selectedTerritory = result.territory;
+      _showReturnEntries = result.showReturnEntries;
     });
     await _reloadReports(forceRemote: true);
   }
@@ -288,11 +349,11 @@ class _SalesOverviewTabState extends State<SalesOverviewTab> {
       _rankingLoading = canViewRanking;
       _rankingError = null;
     });
-    final parentSalesPerson = _selectedParentSalesPerson(state);
     await _loadCollectionRanking(
       state: state,
       requestVersion: requestVersion,
-      parentSalesPerson: parentSalesPerson,
+      parentSalesPerson: _selectedParentSalesPerson(state),
+      filterSalesPerson: _selectedRankingSalesPerson(state),
       forceRemote: forceRemote,
     );
   }
@@ -301,6 +362,7 @@ class _SalesOverviewTabState extends State<SalesOverviewTab> {
     required SalesOverviewState state,
     required int requestVersion,
     required String? parentSalesPerson,
+    required String? filterSalesPerson,
     bool forceRemote = false,
   }) async {
     final cacheKey = _rankingCacheKey(state);
@@ -323,9 +385,7 @@ class _SalesOverviewTabState extends State<SalesOverviewTab> {
       final ranking = await state.fetchCollectionRanking(
         from: _periodStart,
         to: _periodEnd,
-        filterSalesPerson: state.mobileAccess.shouldScopeSalesData
-            ? state.currentSalesPerson
-            : null,
+        filterSalesPerson: filterSalesPerson,
         parentSalesPerson: parentSalesPerson,
         company: _selectedCompany,
       );
@@ -493,18 +553,38 @@ class _SalesOverviewTabState extends State<SalesOverviewTab> {
     return state.isSalesManagerRole || state.mobileAccess.isAdministrator;
   }
 
-  String? _selectedParentSalesPerson(SalesOverviewState state) {
-    if (state.mobileAccess.shouldScopeSalesData) return null;
-    final group = _selectedSalesGroup.trim();
-    if (group.isEmpty || group.toLowerCase() == 'all') return null;
-    return group;
+  String? _selectedReportSalesPerson(SalesOverviewState state) {
+    if (state.mobileAccess.shouldScopeSalesData) {
+      return state.currentSalesPerson;
+    }
+    final salesPerson = _selectedSalesPerson.trim();
+    if (salesPerson.isEmpty || salesPerson.toLowerCase() == 'all') return null;
+    return salesPerson;
   }
 
-  String get _selectedSalesGroupLabel {
-    if (_selectedSalesGroup.trim().isEmpty || _selectedSalesGroup == 'all') {
-      return 'Semua';
+  String? _selectedParentSalesPerson(SalesOverviewState state) {
+    if (state.mobileAccess.shouldScopeSalesData) return null;
+    final salesPerson = _selectedSalesPerson.trim();
+    if (salesPerson.isEmpty || salesPerson.toLowerCase() == 'all') return null;
+    if (_salesGroupOptions.contains(salesPerson)) return salesPerson;
+    return null;
+  }
+
+  String? _selectedRankingSalesPerson(SalesOverviewState state) {
+    if (state.mobileAccess.shouldScopeSalesData) {
+      return state.currentSalesPerson;
     }
-    return _selectedSalesGroup;
+    final salesPerson = _selectedSalesPerson.trim();
+    if (salesPerson.isEmpty || salesPerson.toLowerCase() == 'all') return null;
+    if (_salesGroupOptions.contains(salesPerson)) return null;
+    return salesPerson;
+  }
+
+  String get _selectedSalesPersonLabel {
+    if (_selectedSalesPerson.trim().isEmpty || _selectedSalesPerson == 'all') {
+      return 'Semua sales person';
+    }
+    return _selectedSalesPerson;
   }
 
   List<DailySalesItemSummary> _sortedDailyItems() {
@@ -613,12 +693,23 @@ class _SalesOverviewTabState extends State<SalesOverviewTab> {
   Future<void> _exportDailyReport() {
     return _shareCsv('${_dailyReportFilePrefix}_$_dateFileLabel.csv', [
       ['Tipe Dokumen', _dailyDoctype],
-      ['Tanggal', _dateFileLabel],
+      ['Dari Tanggal', _dayKey(_periodStart)],
+      ['Sampai Tanggal', _dayKey(_periodEnd)],
       [
         'Company',
         _selectedCompany.isEmpty ? 'Semua perusahaan' : _selectedCompany,
       ],
-      ['Sales Group', _selectedSalesGroupLabel],
+      ['Sales Person', _selectedSalesPersonLabel],
+      ['Item Group', _selectedItemGroup.isEmpty ? 'Semua' : _selectedItemGroup],
+      ['Brand', _selectedBrand.isEmpty ? 'Semua' : _selectedBrand],
+      [
+        'Customer',
+        _selectedCustomerName.isNotEmpty
+            ? _selectedCustomerName
+            : (_selectedCustomer.isEmpty ? 'Semua' : _selectedCustomer),
+      ],
+      ['Territory', _selectedTerritory.isEmpty ? 'Semua' : _selectedTerritory],
+      ['Show Return Entries', _showReturnEntries ? 'Ya' : 'Tidak'],
       [],
       ['Item Group', 'Item', 'Qty', 'UOM', 'Omzet'],
       ..._sortedDailyItems().map(
@@ -630,13 +721,7 @@ class _SalesOverviewTabState extends State<SalesOverviewTab> {
           item.amount,
         ],
       ),
-      [
-        'TOTAL SALES',
-        '',
-        _dailyReport.totalQty,
-        '',
-        _dailyReport.totalAmount,
-      ],
+      ['TOTAL SALES', '', _dailyReport.totalQty, '', _dailyReport.totalAmount],
       [],
       ['Customer', 'Item', 'Qty', 'UOM', 'Omzet Item', 'Total Customer'],
       ..._dailyCustomerExportRows(),
@@ -650,7 +735,7 @@ class _SalesOverviewTabState extends State<SalesOverviewTab> {
         _selectedCompany.isEmpty ? 'Semua perusahaan' : _selectedCompany,
       ],
       ['Tanggal', _dateFileLabel],
-      ['Sales Group', _selectedSalesGroupLabel],
+      ['Sales Person', _selectedSalesPersonLabel],
       [],
       ['Rank', 'Sales Person', 'Nilai'],
       ..._ranking.take(5).map((row) => [row.rank, row.salesPerson, row.amount]),
@@ -670,9 +755,10 @@ class _SalesOverviewTabState extends State<SalesOverviewTab> {
         padding: SalesUi.screenPaddingOf(context),
         children: [
           _SalesOverviewFilterCard(
-            date: _filterDate,
+            from: _fromDate,
+            to: _toDate,
             selectedCompany: _selectedCompany,
-            selectedSalesGroup: _selectedSalesGroup,
+            selectedSalesPerson: _selectedSalesPerson,
             lockSalesPerson: state.mobileAccess.shouldScopeSalesData,
             onOpenFilter: _openOverviewFilterSheet,
           ),
@@ -737,16 +823,18 @@ class _SalesOverviewTabState extends State<SalesOverviewTab> {
 
 class _SalesOverviewFilterCard extends StatelessWidget {
   const _SalesOverviewFilterCard({
-    required this.date,
+    required this.from,
+    required this.to,
     required this.selectedCompany,
-    required this.selectedSalesGroup,
+    required this.selectedSalesPerson,
     required this.lockSalesPerson,
     required this.onOpenFilter,
   });
 
-  final DateTime date;
+  final DateTime from;
+  final DateTime to;
   final String selectedCompany;
-  final String selectedSalesGroup;
+  final String selectedSalesPerson;
   final bool lockSalesPerson;
   final VoidCallback onOpenFilter;
 
@@ -768,7 +856,7 @@ class _SalesOverviewFilterCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '${_dateLabel(date)}  |  ${selectedCompany.isEmpty ? 'Semua perusahaan' : selectedCompany}',
+                  '${_dateLabel(from)} - ${_dateLabel(to)}  |  ${selectedCompany.isEmpty ? 'Semua perusahaan' : selectedCompany}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -781,9 +869,9 @@ class _SalesOverviewFilterCard extends StatelessWidget {
                 Text(
                   lockSalesPerson
                       ? 'Sales login'
-                      : selectedSalesGroup == 'all'
-                      ? 'Semua sales group'
-                      : selectedSalesGroup,
+                      : selectedSalesPerson == 'all'
+                      ? 'Semua sales person'
+                      : selectedSalesPerson,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -820,33 +908,67 @@ class _SalesOverviewFilterCard extends StatelessWidget {
 }
 
 class _SalesOverviewFilterValue {
-  final DateTime date;
+  final DateTime from;
+  final DateTime to;
   final String company;
-  final String salesGroup;
+  final String salesPerson;
+  final String itemGroup;
+  final String brand;
+  final String customer;
+  final String customerName;
+  final String territory;
+  final bool showReturnEntries;
 
   const _SalesOverviewFilterValue({
-    required this.date,
+    required this.from,
+    required this.to,
     required this.company,
-    required this.salesGroup,
+    required this.salesPerson,
+    required this.itemGroup,
+    required this.brand,
+    required this.customer,
+    required this.customerName,
+    required this.territory,
+    required this.showReturnEntries,
   });
 }
 
 class _SalesOverviewFilterSheet extends StatefulWidget {
   const _SalesOverviewFilterSheet({
-    required this.initialDate,
+    required this.initialFrom,
+    required this.initialTo,
     required this.initialCompany,
-    required this.initialSalesGroup,
+    required this.initialSalesPerson,
+    required this.initialItemGroup,
+    required this.initialBrand,
+    required this.initialCustomer,
+    required this.initialCustomerName,
+    required this.initialTerritory,
+    required this.initialShowReturnEntries,
     required this.companies,
-    required this.salesGroups,
+    required this.salesPersons,
+    required this.itemGroups,
+    required this.brands,
+    required this.territories,
     required this.lockSalesPerson,
     required this.loading,
   });
 
-  final DateTime initialDate;
+  final DateTime initialFrom;
+  final DateTime initialTo;
   final String initialCompany;
-  final String initialSalesGroup;
+  final String initialSalesPerson;
+  final String initialItemGroup;
+  final String initialBrand;
+  final String initialCustomer;
+  final String initialCustomerName;
+  final String initialTerritory;
+  final bool initialShowReturnEntries;
   final List<String> companies;
-  final List<String> salesGroups;
+  final List<String> salesPersons;
+  final List<String> itemGroups;
+  final List<String> brands;
+  final List<String> territories;
   final bool lockSalesPerson;
   final bool loading;
 
@@ -856,49 +978,141 @@ class _SalesOverviewFilterSheet extends StatefulWidget {
 }
 
 class _SalesOverviewFilterSheetState extends State<_SalesOverviewFilterSheet> {
-  late DateTime _date;
+  late DateTime _from;
+  late DateTime _to;
   late String _company;
-  late String _salesGroup;
+  late String _salesPerson;
+  late String _itemGroup;
+  late String _brand;
+  late String _customer;
+  late String _customerName;
+  late String _territory;
+  late bool _showReturnEntries;
+  List<ErpItemOption> _customerOptions = const [];
 
   @override
   void initState() {
     super.initState();
-    _date = DateTime(
-      widget.initialDate.year,
-      widget.initialDate.month,
-      widget.initialDate.day,
+    _from = DateTime(
+      widget.initialFrom.year,
+      widget.initialFrom.month,
+      widget.initialFrom.day,
+    );
+    _to = DateTime(
+      widget.initialTo.year,
+      widget.initialTo.month,
+      widget.initialTo.day,
     );
     _company = widget.initialCompany;
-    _salesGroup = widget.initialSalesGroup;
+    _salesPerson = widget.initialSalesPerson;
+    _itemGroup = widget.initialItemGroup;
+    _brand = widget.initialBrand;
+    _customer = widget.initialCustomer;
+    _customerName = widget.initialCustomerName;
+    _territory = widget.initialTerritory;
+    _showReturnEntries = widget.initialShowReturnEntries;
   }
 
   void _reset() {
     final now = DateTime.now();
     setState(() {
-      _date = DateTime(now.year, now.month, now.day);
+      _from = DateTime(now.year, now.month, 1);
+      _to = DateTime(now.year, now.month + 1, 0);
       _company = '';
-      _salesGroup = widget.lockSalesPerson ? widget.initialSalesGroup : 'all';
+      _salesPerson = widget.lockSalesPerson ? widget.initialSalesPerson : 'all';
+      _itemGroup = '';
+      _brand = '';
+      _customer = '';
+      _customerName = '';
+      _territory = '';
+      _showReturnEntries = false;
     });
   }
 
-  Future<void> _pickDate() async {
+  Future<void> _pickDate({required bool isFrom}) async {
+    final current = isFrom ? _from : _to;
     final picked = await showDatePicker(
       context: context,
-      initialDate: _date,
+      initialDate: current,
       firstDate: DateTime(2020),
       lastDate: DateTime(DateTime.now().year + 2, 12, 31),
     );
     if (picked == null) return;
-    setState(() => _date = DateTime(picked.year, picked.month, picked.day));
+    final next = DateTime(picked.year, picked.month, picked.day);
+    setState(() {
+      if (isFrom) {
+        _from = next;
+        if (_from.isAfter(_to)) _to = _from;
+      } else {
+        _to = next;
+        if (_to.isBefore(_from)) _from = _to;
+      }
+    });
+  }
+
+  Future<List<ErpItemOption>> _searchNames(String doctype, String query) async {
+    final state = context.read<SalesOverviewState>();
+    final names = await state.searchSellingFilterNames(
+      doctype: doctype,
+      query: query,
+    );
+    return [for (final name in names) ErpItemOption(id: name, label: name)];
+  }
+
+  Future<List<ErpItemOption>> _searchCustomers(String query) async {
+    final state = context.read<SalesOverviewState>();
+    final rows = await state.searchSalesCustomers(query);
+    final options = [
+      for (final row in rows)
+        ErpItemOption(
+          id: row.id,
+          label: row.name.trim().isEmpty ? row.id : row.name,
+          subtitle: row.id,
+        ),
+    ];
+    if (mounted) setState(() => _customerOptions = options);
+    return options;
   }
 
   void _apply() {
     Navigator.pop(
       context,
       _SalesOverviewFilterValue(
-        date: _date,
+        from: _from,
+        to: _to,
         company: _company,
-        salesGroup: _salesGroup,
+        salesPerson: _salesPerson,
+        itemGroup: _itemGroup,
+        brand: _brand,
+        customer: _customer,
+        customerName: _customerName,
+        territory: _territory,
+        showReturnEntries: _showReturnEntries,
+      ),
+    );
+  }
+
+  Widget _dateField({
+    required String label,
+    required DateTime value,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: widget.loading ? null : onTap,
+      child: InputDecorator(
+        decoration: InputDecoration(
+          labelText: label,
+          prefixIcon: const Icon(Icons.calendar_today_rounded),
+          suffixIcon: const Icon(Icons.expand_more_rounded),
+        ),
+        child: Text(
+          _dateLabel(value),
+          style: const TextStyle(
+            color: AppColors.navy,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
       ),
     );
   }
@@ -907,10 +1121,21 @@ class _SalesOverviewFilterSheetState extends State<_SalesOverviewFilterSheet> {
   Widget build(BuildContext context) {
     final selectedCompany =
         _company.isEmpty || widget.companies.contains(_company) ? _company : '';
-    final selectedSalesGroup =
-        _salesGroup == 'all' || widget.salesGroups.contains(_salesGroup)
-        ? _salesGroup
-        : 'all';
+    final selectedSalesPerson =
+        _salesPerson == 'all' || widget.salesPersons.contains(_salesPerson)
+        ? _salesPerson
+        : _salesPerson;
+    final selectedItemGroup =
+        _itemGroup.isEmpty || widget.itemGroups.contains(_itemGroup)
+        ? _itemGroup
+        : _itemGroup;
+    final selectedBrand = _brand.isEmpty || widget.brands.contains(_brand)
+        ? _brand
+        : _brand;
+    final selectedTerritory =
+        _territory.isEmpty || widget.territories.contains(_territory)
+        ? _territory
+        : _territory;
 
     return SafeArea(
       top: false,
@@ -927,7 +1152,7 @@ class _SalesOverviewFilterSheetState extends State<_SalesOverviewFilterSheet> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               const Text(
-                'Filter Tanggal & Lainnya',
+                'Filter Report',
                 style: TextStyle(
                   color: AppColors.navy,
                   fontSize: 16,
@@ -935,23 +1160,16 @@ class _SalesOverviewFilterSheetState extends State<_SalesOverviewFilterSheet> {
                 ),
               ),
               const SizedBox(height: 18),
-              InkWell(
-                borderRadius: BorderRadius.circular(14),
-                onTap: widget.loading ? null : _pickDate,
-                child: InputDecorator(
-                  decoration: const InputDecoration(
-                    labelText: 'Tanggal',
-                    prefixIcon: Icon(Icons.calendar_today_rounded),
-                    suffixIcon: Icon(Icons.expand_more_rounded),
-                  ),
-                  child: Text(
-                    _dateLabel(_date),
-                    style: const TextStyle(
-                      color: AppColors.navy,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ),
+              _dateField(
+                label: 'Dari Tanggal',
+                value: _from,
+                onTap: () => _pickDate(isFrom: true),
+              ),
+              const SizedBox(height: 12),
+              _dateField(
+                label: 'Sampai Tanggal',
+                value: _to,
+                onTap: () => _pickDate(isFrom: false),
               ),
               const SizedBox(height: 12),
               ErpSearchableFilterField(
@@ -973,26 +1191,137 @@ class _SalesOverviewFilterSheetState extends State<_SalesOverviewFilterSheet> {
               if (!widget.lockSalesPerson) ...[
                 const SizedBox(height: 12),
                 ErpSearchableFilterField(
-                  label: 'Sales Group',
-                  selectedId: selectedSalesGroup == 'all'
+                  label: 'Sales Person',
+                  selectedId: selectedSalesPerson == 'all'
                       ? null
-                      : selectedSalesGroup,
+                      : selectedSalesPerson,
                   decoration: const InputDecoration(
-                    labelText: 'Sales Group',
-                    prefixIcon: Icon(Icons.groups_rounded),
+                    labelText: 'Sales Person',
+                    prefixIcon: Icon(Icons.person_search_rounded),
                   ),
                   allLabel: 'Semua',
                   options: [
-                    for (final salesGroup in widget.salesGroups)
-                      ErpItemOption(id: salesGroup, label: salesGroup),
+                    for (final salesPerson in widget.salesPersons)
+                      ErpItemOption(id: salesPerson, label: salesPerson),
                   ],
+                  onSearch: (query) => _searchNames('Sales Person', query),
                   onSelected: widget.loading
                       ? (_) {}
                       : (value) =>
-                            setState(() => _salesGroup = value ?? 'all'),
+                            setState(() => _salesPerson = value ?? 'all'),
                 ),
               ],
-              const SizedBox(height: 18),
+              const SizedBox(height: 12),
+              ErpSearchableFilterField(
+                label: 'Item Group',
+                selectedId: selectedItemGroup.isEmpty
+                    ? null
+                    : selectedItemGroup,
+                decoration: const InputDecoration(
+                  labelText: 'Item Group',
+                  prefixIcon: Icon(Icons.category_outlined),
+                ),
+                allLabel: 'Semua',
+                options: [
+                  for (final itemGroup in widget.itemGroups)
+                    ErpItemOption(id: itemGroup, label: itemGroup),
+                ],
+                onSearch: (query) => _searchNames('Item Group', query),
+                onSelected: widget.loading
+                    ? (_) {}
+                    : (value) => setState(() => _itemGroup = value ?? ''),
+              ),
+              const SizedBox(height: 12),
+              ErpSearchableFilterField(
+                label: 'Brand',
+                selectedId: selectedBrand.isEmpty ? null : selectedBrand,
+                decoration: const InputDecoration(
+                  labelText: 'Brand',
+                  prefixIcon: Icon(Icons.sell_outlined),
+                ),
+                allLabel: 'Semua',
+                options: [
+                  for (final brand in widget.brands)
+                    ErpItemOption(id: brand, label: brand),
+                ],
+                onSearch: (query) => _searchNames('Brand', query),
+                onSelected: widget.loading
+                    ? (_) {}
+                    : (value) => setState(() => _brand = value ?? ''),
+              ),
+              const SizedBox(height: 12),
+              ErpSearchableFilterField(
+                label: 'Customer',
+                selectedId: _customer.isEmpty ? null : _customer,
+                decoration: InputDecoration(
+                  labelText: 'Customer',
+                  prefixIcon: const Icon(Icons.storefront_outlined),
+                  hintText: _customerName.isEmpty ? null : _customerName,
+                ),
+                allLabel: 'Semua',
+                options: [
+                  if (_customer.isNotEmpty)
+                    ErpItemOption(
+                      id: _customer,
+                      label: _customerName.isEmpty ? _customer : _customerName,
+                      subtitle: _customer,
+                    ),
+                  ..._customerOptions.where((option) => option.id != _customer),
+                ],
+                onSearch: _searchCustomers,
+                onSelected: widget.loading
+                    ? (_) {}
+                    : (value) {
+                        final selected = value ?? '';
+                        var label = selected;
+                        for (final option in _customerOptions) {
+                          if (option.id == selected) {
+                            label = option.label;
+                            break;
+                          }
+                        }
+                        setState(() {
+                          _customer = selected;
+                          _customerName = label;
+                        });
+                      },
+              ),
+              const SizedBox(height: 12),
+              ErpSearchableFilterField(
+                label: 'Territory',
+                selectedId: selectedTerritory.isEmpty
+                    ? null
+                    : selectedTerritory,
+                decoration: const InputDecoration(
+                  labelText: 'Territory',
+                  prefixIcon: Icon(Icons.map_outlined),
+                ),
+                allLabel: 'Semua',
+                options: [
+                  for (final territory in widget.territories)
+                    ErpItemOption(id: territory, label: territory),
+                ],
+                onSearch: (query) => _searchNames('Territory', query),
+                onSelected: widget.loading
+                    ? (_) {}
+                    : (value) => setState(() => _territory = value ?? ''),
+              ),
+              const SizedBox(height: 8),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text(
+                  'Show Return Entries',
+                  style: TextStyle(
+                    color: AppColors.navy,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                value: _showReturnEntries,
+                onChanged: widget.loading
+                    ? null
+                    : (value) => setState(() => _showReturnEntries = value),
+              ),
+              const SizedBox(height: 10),
               Row(
                 children: [
                   Expanded(
@@ -1095,7 +1424,7 @@ class _DailySalesReportCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Report Harian Pendapatan',
+                      'Report Pendapatan',
                       style: TextStyle(
                         color: AppColors.navy,
                         fontWeight: FontWeight.w900,
@@ -1103,7 +1432,7 @@ class _DailySalesReportCard extends StatelessWidget {
                     ),
                     SizedBox(height: 2),
                     Text(
-                      'Ringkasan item dan omzet per customer',
+                      'Ringkasan item dan omzet sesuai filter',
                       style: TextStyle(
                         color: AppColors.slate,
                         fontSize: 11,
@@ -1166,7 +1495,7 @@ class _DailySalesReportCard extends StatelessWidget {
             ErpEmptyState(
               title: 'Belum ada data $_docLabel pada periode ini',
               message:
-                  'Coba pilih tanggal, sales group, atau tipe dokumen lain.',
+                  'Coba ubah rentang tanggal, sales person, atau filter lain.',
             )
           else ...[
             _DailyItemSummaryTable(report: report, sort: selectedSort),

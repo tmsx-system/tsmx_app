@@ -146,6 +146,7 @@ class AppState with ChangeNotifier {
           module,
     };
   }
+
   bool get hasSelectedSite => _frappeService.baseUrl.trim().isNotEmpty;
 
   String _userRole = 'Unassigned';
@@ -625,7 +626,8 @@ class AppState with ChangeNotifier {
 
   Future<Map<String, dynamic>> _ensureCurrentEmployee() async {
     final existing = _currentEmployee?.trim() ?? '';
-    if (existing.isNotEmpty && _hasEmployeeProfileDetails(_currentEmployeeProfile)) {
+    if (existing.isNotEmpty &&
+        _hasEmployeeProfileDetails(_currentEmployeeProfile)) {
       return _currentEmployeeProfile;
     }
 
@@ -639,12 +641,7 @@ class AppState with ChangeNotifier {
   }
 
   bool _hasEmployeeProfileDetails(Map<String, dynamic> profile) {
-    const keys = [
-      'gender',
-      'date_of_birth',
-      'date_of_joining',
-      'first_name',
-    ];
+    const keys = ['gender', 'date_of_birth', 'date_of_joining', 'first_name'];
     return keys.any((key) {
       final value = profile[key]?.toString().trim() ?? '';
       return value.isNotEmpty && value.toLowerCase() != 'null';
@@ -762,6 +759,7 @@ class AppState with ChangeNotifier {
   void _invalidateSellingDocumentLists() {
     _sellingListEpoch++;
   }
+
   List<PurchaseOrder> get purchaseOrders => _purchaseOrders;
   List<DeliveryNote> get deliveryNotes => _deliveryNotes;
   List<SalesInvoice> get salesInvoices => _salesInvoices;
@@ -1101,7 +1099,8 @@ class AppState with ChangeNotifier {
   DateTime? _salesVisitCacheAt;
   Future<List<SalesVisit>>? _salesVisitFetchInFlight;
   EmployeeCheckinLocation? _latestEmployeeCheckinLocation;
-  EmployeeCheckinLocation? get latestEmployeeCheckinLocation => _latestEmployeeCheckinLocation;
+  EmployeeCheckinLocation? get latestEmployeeCheckinLocation =>
+      _latestEmployeeCheckinLocation;
 
   FrappeService get _frappeService => services.frappe;
   AuthService get _authService => services.auth;
@@ -1252,7 +1251,10 @@ class AppState with ChangeNotifier {
     required Set<String> features,
   }) {
     _hubEnabledFeatures = enforced
-        ? features.map((key) => key.trim().toLowerCase()).where((key) => key.isNotEmpty).toSet()
+        ? features
+              .map((key) => key.trim().toLowerCase())
+              .where((key) => key.isNotEmpty)
+              .toSet()
         : null;
   }
 
@@ -1261,10 +1263,7 @@ class AppState with ChangeNotifier {
     if (features == null) {
       return const {'hubFeaturesMode': 'open', 'hubFeatures': ''};
     }
-    return {
-      'hubFeaturesMode': 'enforced',
-      'hubFeatures': features.join(','),
-    };
+    return {'hubFeaturesMode': 'enforced', 'hubFeatures': features.join(',')};
   }
 
   Future<void> _refreshSavedHubFeatures() async {
@@ -2985,12 +2984,7 @@ class AppState with ChangeNotifier {
   }
 
   String _salesAnalyticsCustomerId(Map<String, dynamic> row) {
-    for (final key in const [
-      'entity',
-      'customer',
-      'name',
-      'Customer',
-    ]) {
+    for (final key in const ['entity', 'customer', 'name', 'Customer']) {
       final value = row[key]?.toString().trim() ?? '';
       if (value.isNotEmpty && value.toLowerCase() != 'total') return value;
     }
@@ -3001,11 +2995,7 @@ class AppState with ChangeNotifier {
     Map<String, dynamic> row,
     String customer,
   ) {
-    for (final key in const [
-      'entity_name',
-      'customer_name',
-      'Customer Name',
-    ]) {
+    for (final key in const ['entity_name', 'customer_name', 'Customer Name']) {
       final value = row[key]?.toString().trim() ?? '';
       if (value.isNotEmpty) return value;
     }
@@ -3021,9 +3011,7 @@ class AppState with ChangeNotifier {
     var amount = 0.0;
     for (final column in columns) {
       final fieldname =
-          column['fieldname']?.toString() ??
-          column['field']?.toString() ??
-          '';
+          column['fieldname']?.toString() ?? column['field']?.toString() ?? '';
       if (fieldname.isEmpty) continue;
       final label = (column['label']?.toString() ?? fieldname).toLowerCase();
       if (label == 'total' || fieldname.toLowerCase() == 'total') {
@@ -3169,19 +3157,26 @@ class AppState with ChangeNotifier {
     List<String>? salesPersons,
     String? parentSalesPerson,
     String? company,
+    String? itemGroup,
+    String? brand,
+    String? customer,
+    String? territory,
+    bool showReturnEntries = false,
   }) async {
+    await _frappeService.ensureLoggedIn();
     final normalizedDoctype = switch (doctype.trim().toLowerCase()) {
       'delivery note' || 'dn' => 'Delivery Note',
       'sales invoice' || 'si' => 'Sales Invoice',
       _ => 'Sales Order',
     };
-    final dateField = normalizedDoctype == 'Sales Order'
-        ? 'transaction_date'
-        : 'posting_date';
     final selectedDate = date ?? DateTime.now();
-    final selectedFrom = from ?? selectedDate;
-    final selectedTo = to ?? selectedDate;
-    final scopeFilters = await _salesDocumentScopeFilters(normalizedDoctype);
+    var selectedFrom = from ?? selectedDate;
+    var selectedTo = to ?? selectedDate;
+    if (selectedFrom.isAfter(selectedTo)) {
+      final swapped = selectedFrom;
+      selectedFrom = selectedTo;
+      selectedTo = swapped;
+    }
     final explicitSalesPerson = salesPerson?.trim() ?? '';
     final explicitSalesPersons = salesPersons
         ?.map((name) => name.trim())
@@ -3194,96 +3189,139 @@ class AppState with ChangeNotifier {
               : null);
     final selectedParentSalesPerson = parentSalesPerson?.trim() ?? '';
     final selectedCompany = company?.trim() ?? '';
-    final rows = await _fetchAllResourcePages(
-      doctype: normalizedDoctype,
-      fields: [
-        'name',
-        'customer',
-        'customer_name',
-        'company',
-        'grand_total',
-        'net_total',
-        dateField,
-      ],
-      filters: [
-        ['docstatus', '!=', 2],
-        [dateField, '>=', DateRangePresets.toFrappeDate(selectedFrom)],
-        [dateField, '<=', DateRangePresets.toFrappeDate(selectedTo)],
-        if (selectedCompany.isNotEmpty) ['company', '=', selectedCompany],
-        if (selectedParentSalesPerson.isNotEmpty)
-          ['parent_sales_person', '=', selectedParentSalesPerson],
-        ...?scopeFilters,
-      ],
-      orderBy: '$dateField desc, name desc',
-      maxRows: null,
-    );
-    if (rows.isEmpty) return const DailySalesReport();
+    final selectedItemGroup = itemGroup?.trim() ?? '';
+    final selectedBrand = brand?.trim() ?? '';
+    final selectedCustomer = customer?.trim() ?? '';
+    final selectedTerritory = territory?.trim() ?? '';
+    final reportSalesPerson = (scopedSalesPerson ?? '').trim().isNotEmpty
+        ? scopedSalesPerson!.trim()
+        : selectedParentSalesPerson;
 
-    final documentIds = rows
-        .map((row) => row['name']?.toString() ?? '')
-        .where((id) => id.isNotEmpty)
-        .toList();
-    if (documentIds.isEmpty) return const DailySalesReport();
-
-    final documents = await _fetchDocumentsInBatches(
-      normalizedDoctype,
-      documentIds,
+    final response = await _frappeService.callMethod(
+      'frappe.desk.query_report.run',
+      args: {
+        'report_name': 'Sales Person-wise Transaction Summary',
+        'filters': {
+          'doc_type': normalizedDoctype,
+          'from_date': DateRangePresets.toFrappeDate(selectedFrom),
+          'to_date': DateRangePresets.toFrappeDate(selectedTo),
+          if (selectedCompany.isNotEmpty) 'company': selectedCompany,
+          if (reportSalesPerson.isNotEmpty) 'sales_person': reportSalesPerson,
+          if (selectedItemGroup.isNotEmpty) 'item_group': selectedItemGroup,
+          if (selectedBrand.isNotEmpty) 'brand': selectedBrand,
+          if (selectedCustomer.isNotEmpty) 'customer': selectedCustomer,
+          if (selectedTerritory.isNotEmpty) 'territory': selectedTerritory,
+          'show_return_entries': showReturnEntries ? 1 : 0,
+        },
+        'ignore_prepared_report': true,
+        'are_default_filters': false,
+      },
     );
+    final report = _queryReportPayload(response);
+    if (report == null) {
+      throw Exception(
+        'Response report Sales Person-wise Transaction Summary tidak valid.',
+      );
+    }
+
+    final columns = _queryReportColumns(report['columns']);
+    final rows = _queryReportRows(report['result'] ?? report['data']);
+    final parsedRows = <_DailyReportSourceRow>[];
+    final itemCodes = <String>{};
+    final customerIds = <String>{};
+
+    for (final row in rows) {
+      final mapped = _queryReportRowMap(row, columns);
+      if (mapped.isEmpty || _isQueryReportTotalRow(mapped)) continue;
+      final itemCode = _cleanDailyItemLabel(
+        mapped['item_code'] ?? mapped['Item Code'],
+      );
+      final customerId = _cleanDailyItemLabel(
+        mapped['customer'] ?? mapped['Customer'],
+      );
+      if (itemCode.isEmpty && customerId.isEmpty) continue;
+      final rowSalesPerson = _cleanDailyItemLabel(
+        mapped['sales_person'] ?? mapped['Sales Person'],
+      );
+      if (explicitSalesPersons != null &&
+          !explicitSalesPersons.contains(rowSalesPerson)) {
+        continue;
+      }
+      if (!_dailyReportHasQtyAmount(mapped)) continue;
+
+      parsedRows.add(
+        _DailyReportSourceRow(
+          document: _dailyReportDocumentId(mapped, normalizedDoctype),
+          customerId: customerId,
+          itemCode: itemCode,
+          itemGroup: _cleanDailyItemLabel(
+            mapped['item_group'] ?? mapped['Item Group'],
+          ),
+          warehouse: _cleanDailyItemLabel(
+            mapped['warehouse'] ?? mapped['Warehouse'],
+          ),
+          postingDate: _cleanDailyItemLabel(
+            mapped['posting_date'] ?? mapped['Posting Date'],
+          ),
+          salesPerson: rowSalesPerson,
+          qty: NumParse.asDouble(mapped['qty'] ?? mapped['SO Total Qty']),
+          amount: NumParse.asDouble(mapped['amount'] ?? mapped['Amount']),
+        ),
+      );
+      if (itemCode.isNotEmpty) itemCodes.add(itemCode);
+      if (customerId.isNotEmpty) customerIds.add(customerId);
+    }
+    if (parsedRows.isEmpty) return const DailySalesReport();
+
+    final itemMeta = await _fetchDailyReportNamedMeta(
+      doctype: 'Item',
+      names: itemCodes,
+      fields: const ['name', 'item_name', 'item_group', 'stock_uom'],
+    );
+    final customerMeta = await _fetchDailyReportNamedMeta(
+      doctype: 'Customer',
+      names: customerIds,
+      fields: const ['name', 'customer_name'],
+    );
+
+    final countedRows = _dedupeDailyReportRows(parsedRows);
     final itemTotals = <String, _DailySalesMutable>{};
     final customerTotals = <String, _DailyCustomerMutable>{};
 
-    for (final id in documentIds) {
-      final document = documents[id];
-      if (document == null) continue;
-      if (scopedSalesPerson != null) {
-        final belongsToSales = _documentChildRows(
-          document['sales_team'],
-        ).any((row) => row['sales_person']?.toString() == scopedSalesPerson);
-        if (!belongsToSales) continue;
-      }
-      if (explicitSalesPersons != null) {
-        final belongsToGroup = _documentChildRows(document['sales_team']).any(
-          (row) => explicitSalesPersons.contains(
-            row['sales_person']?.toString() ?? '',
-          ),
-        );
-        if (!belongsToGroup) continue;
-      }
-
-      final customer =
-          document['customer_name']?.toString().trim().isNotEmpty == true
-          ? document['customer_name']!.toString()
-          : (document['customer']?.toString() ?? 'Unknown Customer');
-      final customerBucket = customerTotals.putIfAbsent(
-        customer,
-        () => _DailyCustomerMutable(customer),
+    for (final row in countedRows) {
+      if (row.qty == 0 && row.amount == 0) continue;
+      final item = itemMeta[row.itemCode] ?? const <String, dynamic>{};
+      final label = _dailySalesItemLabel({
+        'item_name': item['item_name'],
+        'item_code': row.itemCode,
+      });
+      if (label.isEmpty) continue;
+      final itemGroup = row.itemGroup.isNotEmpty
+          ? row.itemGroup
+          : _cleanDailyItemLabel(item['item_group']);
+      final uom = _cleanDailyItemLabel(item['stock_uom']);
+      final customerName = _cleanDailyItemLabel(
+        customerMeta[row.customerId]?['customer_name'],
       );
+      final customer = customerName.isNotEmpty
+          ? customerName
+          : (row.customerId.isNotEmpty ? row.customerId : 'Unknown Customer');
 
-      for (final item in _documentChildRows(document['items'])) {
-        final label = _dailySalesItemLabel(item);
-        if (label.isEmpty) continue;
-        final itemGroup = _cleanDailyItemLabel(item['item_group']);
-        final qty = NumParse.asDouble(item['qty'] ?? item['stock_qty']);
-        if (qty == 0) continue;
-        final amount = _dailySalesItemAmount(item, qty);
-        final itemUom = item['uom']?.toString().trim() ?? '';
-        final stockUom = item['stock_uom']?.toString().trim() ?? '';
-        final uom = itemUom.isNotEmpty ? itemUom : stockUom;
-
-        itemTotals
-            .putIfAbsent(
-              label,
-              () => _DailySalesMutable(label, itemGroup: itemGroup),
-            )
-            .add(qty: qty, amount: amount, uom: uom);
-        customerBucket.add(
-          label: label,
-          itemGroup: itemGroup,
-          qty: qty,
-          amount: amount,
-          uom: uom,
-        );
-      }
+      itemTotals
+          .putIfAbsent(
+            label,
+            () => _DailySalesMutable(label, itemGroup: itemGroup),
+          )
+          .add(qty: row.qty, amount: row.amount, uom: uom);
+      customerTotals
+          .putIfAbsent(customer, () => _DailyCustomerMutable(customer))
+          .add(
+            label: label,
+            itemGroup: itemGroup,
+            qty: row.qty,
+            amount: row.amount,
+            uom: uom,
+          );
     }
 
     final itemRows = itemTotals.values.map((row) => row.toSummary()).toList()
@@ -3313,11 +3351,86 @@ class AppState with ChangeNotifier {
     );
   }
 
-  double _dailySalesItemAmount(Map<String, dynamic> item, double qty) {
-    final amount = NumParse.asDouble(item['net_amount'] ?? item['amount']);
-    if (amount != 0) return amount;
-    final rate = NumParse.asDouble(item['net_rate'] ?? item['rate']);
-    return qty * rate;
+  bool _dailyReportHasQtyAmount(Map<String, dynamic> row) {
+    final qty = row['qty'] ?? row['SO Total Qty'] ?? row['Qty'];
+    final amount = row['amount'] ?? row['Amount'];
+    if (qty == null || amount == null) return false;
+    if (qty is String && qty.trim().isEmpty) return false;
+    if (amount is String && amount.trim().isEmpty) return false;
+    return true;
+  }
+
+  String _dailyReportDocumentId(Map<String, dynamic> row, String doctype) {
+    final fieldname = switch (doctype) {
+      'Delivery Note' => 'delivery_note',
+      'Sales Invoice' => 'sales_invoice',
+      _ => 'sales_order',
+    };
+    for (final key in [fieldname, 'name', doctype]) {
+      final value = _cleanDailyItemLabel(row[key]);
+      if (value.isNotEmpty) return value;
+    }
+    return '';
+  }
+
+  List<_DailyReportSourceRow> _dedupeDailyReportRows(
+    List<_DailyReportSourceRow> rows,
+  ) {
+    final grouped = <String, List<_DailyReportSourceRow>>{};
+    for (final row in rows) {
+      grouped.putIfAbsent(row.lineKey, () => []).add(row);
+    }
+
+    final counted = <_DailyReportSourceRow>[];
+    for (final group in grouped.values) {
+      final salesPersons = group
+          .map((row) => row.salesPerson)
+          .where((name) => name.isNotEmpty)
+          .toSet();
+      final repeatCount = salesPersons.isEmpty ? 1 : salesPersons.length;
+      var uniqueLines = (group.length / repeatCount).round();
+      if (uniqueLines < 1) uniqueLines = 1;
+      if (uniqueLines > group.length) uniqueLines = group.length;
+      counted.addAll(group.take(uniqueLines));
+    }
+    return counted;
+  }
+
+  Future<Map<String, Map<String, dynamic>>> _fetchDailyReportNamedMeta({
+    required String doctype,
+    required Iterable<String> names,
+    required List<String> fields,
+  }) async {
+    final ids = names
+        .map((name) => name.trim())
+        .where((name) => name.isNotEmpty)
+        .toSet()
+        .toList();
+    if (ids.isEmpty) return const {};
+
+    final meta = <String, Map<String, dynamic>>{};
+    const chunkSize = 80;
+    for (var start = 0; start < ids.length; start += chunkSize) {
+      final end = start + chunkSize > ids.length
+          ? ids.length
+          : start + chunkSize;
+      final chunk = ids.sublist(start, end);
+      try {
+        final rows = await _fetchResourceWithFieldFallback(
+          doctype: doctype,
+          fields: fields,
+          filters: [
+            ['name', 'in', chunk],
+          ],
+          limit: chunk.length,
+        );
+        for (final row in rows) {
+          final name = row['name']?.toString().trim() ?? '';
+          if (name.isNotEmpty) meta[name] = row;
+        }
+      } catch (_) {}
+    }
+    return meta;
   }
 
   String _dailySalesItemLabel(Map<String, dynamic> item) {
@@ -4246,8 +4359,7 @@ class AppState with ChangeNotifier {
           restricted: true,
           lockEmployee: true,
           lockedEmployeeName: employeeName,
-          error:
-              'User belum terhubung ke Employee melalui field User ID.',
+          error: 'User belum terhubung ke Employee melalui field User ID.',
         );
       }
       final rows = await _loadSpgAssignmentRows();
@@ -4325,9 +4437,9 @@ class AppState with ChangeNotifier {
     }
     final choices = byId.values.toList()
       ..sort(
-        (a, b) => (a['employee_name']?.toString() ?? '').toLowerCase().compareTo(
-          (b['employee_name']?.toString() ?? '').toLowerCase(),
-        ),
+        (a, b) => (a['employee_name']?.toString() ?? '')
+            .toLowerCase()
+            .compareTo((b['employee_name']?.toString() ?? '').toLowerCase()),
       );
     return choices;
   }
@@ -4376,10 +4488,7 @@ class AppState with ChangeNotifier {
     String? salesPerson,
   }) async {
     Object? lastError;
-    for (final doctype in const [
-      'SPG Assignment',
-      'Field SPG Assignment',
-    ]) {
+    for (final doctype in const ['SPG Assignment', 'Field SPG Assignment']) {
       try {
         final listed = await _fetchResourceWithFieldFallback(
           doctype: doctype,
@@ -4480,7 +4589,8 @@ class AppState with ChangeNotifier {
       final names = <String, String>{
         for (final row in employees)
           if ((row['name']?.toString().trim() ?? '').isNotEmpty)
-            row['name'].toString(): row['employee_name']?.toString().trim() ?? '',
+            row['name'].toString():
+                row['employee_name']?.toString().trim() ?? '',
       };
       return [
         for (final row in parsed)
@@ -4534,7 +4644,11 @@ class AppState with ChangeNotifier {
   }
 
   bool _looksLikeAssignmentRow(Map<String, dynamic> row) {
-    final employee = _firstString(row, const ['spg', 'employee', 'employee_id']);
+    final employee = _firstString(row, const [
+      'spg',
+      'employee',
+      'employee_id',
+    ]);
     final customer = _firstString(row, const ['customer', 'customer_id']);
     return employee.isNotEmpty && customer.isNotEmpty;
   }
@@ -4760,13 +4874,22 @@ class AppState with ChangeNotifier {
       if (to != null) ['report_date', '<=', _formatFrappeDate(to)],
       if (employeeFilter.isNotEmpty) ['employee', '=', employeeFilter],
       if (employeeIn != null) ['employee', 'in', employeeIn],
-      if ((customer?.trim() ?? '').isNotEmpty) ['customer', '=', customer!.trim()],
+      if ((customer?.trim() ?? '').isNotEmpty)
+        ['customer', '=', customer!.trim()],
       if (docstatus != null) ['docstatus', '=', docstatus],
     ];
     final rows = await _fetchVisitRows(
       doctype: 'SPG Daily Report',
       fieldSets: const [
-        ['name', 'employee', 'customer', 'report_date', 'notes', 'docstatus', 'modified'],
+        [
+          'name',
+          'employee',
+          'customer',
+          'report_date',
+          'notes',
+          'docstatus',
+          'modified',
+        ],
         ['name', 'employee', 'customer', 'report_date', 'modified'],
         ['name', 'modified'],
         ['name'],
@@ -4817,7 +4940,9 @@ class AppState with ChangeNotifier {
     Map<String, dynamic>? chosen;
     for (final row in rows) {
       final period = DateTime.tryParse('${row['period']}');
-      if (period != null && period.year == day.year && period.month == day.month) {
+      if (period != null &&
+          period.year == day.year &&
+          period.month == day.month) {
         chosen = row;
         break;
       }
@@ -4921,7 +5046,8 @@ class AppState with ChangeNotifier {
         )
         .map(
           (row) => {
-            'item_group': row['item_group']?.toString().trim().isNotEmpty == true
+            'item_group':
+                row['item_group']?.toString().trim().isNotEmpty == true
                 ? row['item_group']?.toString().trim()
                 : row['item']?.toString().trim() ?? '',
             'item': row['item_group']?.toString().trim().isNotEmpty == true
@@ -5056,7 +5182,10 @@ class AppState with ChangeNotifier {
     };
     Map<String, dynamic> created;
     try {
-      created = await _frappeService.createDocument('Employee Checkin', payload);
+      created = await _frappeService.createDocument(
+        'Employee Checkin',
+        payload,
+      );
     } catch (error) {
       final text = error.toString();
       if (!text.contains('Field not permitted') &&
@@ -5065,7 +5194,10 @@ class AppState with ChangeNotifier {
       }
       payload.remove('latitude');
       payload.remove('longitude');
-      created = await _frappeService.createDocument('Employee Checkin', payload);
+      created = await _frappeService.createDocument(
+        'Employee Checkin',
+        payload,
+      );
     }
     final name = created['name']?.toString() ?? '';
     if (name.isEmpty || photoPath?.trim().isEmpty == true) {
@@ -5149,7 +5281,9 @@ class AppState with ChangeNotifier {
       }
       if (logType == 'IN' && lastInTime.isEmpty) lastInTime = time;
       if (logType == 'OUT' && lastOutTime.isEmpty) lastOutTime = time;
-      if (lastInTime.isNotEmpty && lastOutTime.isNotEmpty && lastLogType.isNotEmpty) {
+      if (lastInTime.isNotEmpty &&
+          lastOutTime.isNotEmpty &&
+          lastLogType.isNotEmpty) {
         break;
       }
     }
@@ -7745,6 +7879,28 @@ class AppState with ChangeNotifier {
       _sellingCustomerTypeFilter = 'all';
     }
     notifyListeners();
+  }
+
+  Future<List<String>> searchSellingFilterNames({
+    required String doctype,
+    String query = '',
+    int limit = 200,
+  }) async {
+    await _frappeService.ensureLoggedIn();
+    final normalized = query.trim();
+    final rows = await _fetchResourceWithFieldFallback(
+      doctype: doctype,
+      fields: const ['name'],
+      filters: [
+        if (normalized.isNotEmpty) ['name', 'like', '%$normalized%'],
+      ],
+      orderBy: 'name asc',
+      limit: limit,
+    );
+    return rows
+        .map((row) => row['name']?.toString().trim() ?? '')
+        .where((name) => name.isNotEmpty)
+        .toList();
   }
 
   List<DocumentTrendPoint> _emptySellingTrendPoints() {
@@ -11199,7 +11355,8 @@ class AppState with ChangeNotifier {
       final name = row['name']?.toString().trim() ?? '';
       if (name.isEmpty || existing.contains(name)) continue;
       var source = row;
-      if (source['docstatus'] == null || source['material_request_type'] == null) {
+      if (source['docstatus'] == null ||
+          source['material_request_type'] == null) {
         try {
           source = await _frappeService.fetchDocument('Material Request', name);
         } catch (_) {
@@ -12294,8 +12451,9 @@ class AppState with ChangeNotifier {
     String? siteName,
   }) async {
     final sp = await SharedPreferences.getInstance();
-    final passwordToSave =
-        (password != null && password.isNotEmpty) ? password : null;
+    final passwordToSave = (password != null && password.isNotEmpty)
+        ? password
+        : null;
     final shouldSavePassword =
         _rememberDevice && savePassword && passwordToSave != null;
     final resolvedBaseUrl = _normalizeBaseUrl(
@@ -13315,6 +13473,33 @@ class _CustomerSalesTotal {
     required this.amount,
     required this.orderCount,
   });
+}
+
+class _DailyReportSourceRow {
+  final String document;
+  final String customerId;
+  final String itemCode;
+  final String itemGroup;
+  final String warehouse;
+  final String postingDate;
+  final String salesPerson;
+  final double qty;
+  final double amount;
+
+  const _DailyReportSourceRow({
+    required this.document,
+    required this.customerId,
+    required this.itemCode,
+    required this.itemGroup,
+    required this.warehouse,
+    required this.postingDate,
+    required this.salesPerson,
+    required this.qty,
+    required this.amount,
+  });
+
+  String get lineKey =>
+      '$document|$customerId|$itemCode|$warehouse|$postingDate|$qty|$amount';
 }
 
 class _DailySalesMutable {
