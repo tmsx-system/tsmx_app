@@ -29,10 +29,18 @@ class SalesTopCustomersTab extends StatefulWidget {
 }
 
 class _SalesTopCustomersTabState extends State<SalesTopCustomersTab> {
-  DateTime _filterMonth = DateTime(DateTime.now().year, DateTime.now().month);
+  DateTime _fromDate = DateTime(DateTime.now().year, DateTime.now().month, 1);
+  DateTime _toDate = DateTime(
+    DateTime.now().year,
+    DateTime.now().month,
+    DateTime.now().day,
+  );
   String _selectedCompany = '';
   List<String> _companyOptions = const [];
+  String _selectedSalesPerson = '';
+  List<String> _salesPersonOptions = const [];
   String _basedOn = 'Sales Order';
+  String _range = 'Monthly';
   bool _filterLoading = true;
   List<SalesPersonCustomerRanking> _customers = const [];
   bool _loading = true;
@@ -45,14 +53,17 @@ class _SalesTopCustomersTabState extends State<SalesTopCustomersTab> {
     'Delivery Note',
     'Sales Invoice',
   ];
+  static const _rangeOptions = ['Weekly', 'Monthly', 'Quarterly', 'Yearly'];
 
-  DateTime get _periodStart => DateTime(_filterMonth.year, _filterMonth.month);
+  DateTime get _periodStart =>
+      DateTime(_fromDate.year, _fromDate.month, _fromDate.day);
 
-  DateTime get _periodEnd =>
-      DateTime(_filterMonth.year, _filterMonth.month + 1, 0);
+  DateTime get _periodEnd => DateTime(_toDate.year, _toDate.month, _toDate.day);
 
-  String get _periodKey =>
-      '${_filterMonth.year}-${_filterMonth.month.toString().padLeft(2, '0')}';
+  String get _periodKey => '${_dayKey(_fromDate)}_${_dayKey(_toDate)}';
+
+  String _dayKey(DateTime date) =>
+      '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
 
   @override
   void initState() {
@@ -65,18 +76,23 @@ class _SalesTopCustomersTabState extends State<SalesTopCustomersTab> {
   }
 
   String _scopeKey(SalesOverviewState state) {
+    final salesPerson = state.mobileAccess.shouldScopeSalesData
+        ? state.currentSalesPerson ?? ''
+        : _selectedSalesPerson.trim();
     return [
       state.selectedSiteBaseUrl.trim(),
       state.currentUser?.trim() ?? '',
       _selectedCompany.trim(),
+      salesPerson,
       _basedOn,
+      _range,
     ].join('|');
   }
 
   String _cacheKey(SalesOverviewState state) {
     return [
       'sales_overview',
-      'customer_analytics_all',
+      'customer_analytics_by_sales_person_table',
       _scopeKey(state),
       _periodKey,
     ].join('|');
@@ -90,8 +106,22 @@ class _SalesTopCustomersTabState extends State<SalesTopCustomersTab> {
       _selectedCompany = state.sellingCompanyFilter.trim().isNotEmpty
           ? state.sellingCompanyFilter
           : state.preferredCompany(_companyOptions) ?? '';
+      if (state.mobileAccess.shouldScopeSalesData) {
+        _selectedSalesPerson = state.currentSalesPerson ?? '';
+        _salesPersonOptions = [
+          if (_selectedSalesPerson.isNotEmpty) _selectedSalesPerson,
+        ];
+      } else {
+        _salesPersonOptions = await state.searchSellingFilterNames(
+          doctype: 'Sales Person',
+        );
+      }
     } catch (_) {
       _companyOptions = const [];
+      _salesPersonOptions = [
+        if (state.currentSalesPerson?.isNotEmpty == true)
+          state.currentSalesPerson!,
+      ];
     } finally {
       if (mounted) setState(() => _filterLoading = false);
     }
@@ -136,6 +166,10 @@ class _SalesTopCustomersTabState extends State<SalesTopCustomersTab> {
         to: _periodEnd,
         company: _selectedCompany,
         basedOn: _basedOn,
+        salesPerson: state.mobileAccess.shouldScopeSalesData
+            ? state.currentSalesPerson
+            : _selectedSalesPerson,
+        range: _range,
       );
       if (mounted && requestVersion == _requestVersion) {
         await _writeCustomers(cacheKey, customers);
@@ -197,16 +231,26 @@ class _SalesTopCustomersTabState extends State<SalesTopCustomersTab> {
     };
   }
 
-  Future<void> _pickMonth() async {
+  Future<void> _pickDate({required bool isFrom}) async {
+    final current = isFrom ? _fromDate : _toDate;
     final picked = await showDatePicker(
       context: context,
-      initialDate: DateTime(_filterMonth.year, _filterMonth.month, 1),
+      initialDate: current,
       firstDate: DateTime(2020),
       lastDate: DateTime(DateTime.now().year + 2, 12, 31),
-      helpText: 'Pilih bulan',
+      helpText: isFrom ? 'Dari tanggal' : 'Sampai tanggal',
     );
     if (picked == null || !mounted) return;
-    setState(() => _filterMonth = DateTime(picked.year, picked.month));
+    final next = DateTime(picked.year, picked.month, picked.day);
+    setState(() {
+      if (isFrom) {
+        _fromDate = next;
+        if (_fromDate.isAfter(_toDate)) _toDate = _fromDate;
+      } else {
+        _toDate = next;
+        if (_toDate.isBefore(_fromDate)) _fromDate = _toDate;
+      }
+    });
     await _loadCustomers(forceRemote: true);
   }
 
@@ -223,15 +267,34 @@ class _SalesTopCustomersTabState extends State<SalesTopCustomersTab> {
     await _loadCustomers(forceRemote: true);
   }
 
+  Future<void> _setSalesPerson(String? salesPerson) async {
+    final next = salesPerson?.trim() ?? '';
+    if (next == _selectedSalesPerson) return;
+    setState(() => _selectedSalesPerson = next);
+    await _loadCustomers(forceRemote: true);
+  }
+
+  Future<void> _setRange(String range) async {
+    if (range == _range) return;
+    setState(() => _range = range);
+    await _loadCustomers(forceRemote: true);
+  }
+
   Future<void> _exportCustomers() {
     return _shareCsv('customer_ranking_$_periodKey.csv', [
       [
         'Company',
         _selectedCompany.isEmpty ? 'Semua perusahaan' : _selectedCompany,
       ],
-      ['Periode', _monthLabel(_filterMonth)],
-      ['Sumber', 'Sales Analytics'],
+      ['Dari Tanggal', _dayKey(_fromDate)],
+      ['Sampai Tanggal', _dayKey(_toDate)],
+      ['Sumber', 'Sales Analytics by Sales Person'],
       ['Based On', _basedOn],
+      ['Range', _range],
+      [
+        'Sales Person',
+        _selectedSalesPerson.isEmpty ? 'Semua' : _selectedSalesPerson,
+      ],
       ['Value Quantity', 'Value'],
       [],
       ['Rank', 'Customer', 'Customer Name', 'Nilai'],
@@ -291,22 +354,41 @@ class _SalesTopCustomersTabState extends State<SalesTopCustomersTab> {
 
   @override
   Widget build(BuildContext context) {
-    context.watch<SalesOverviewState>();
+    final state = context.watch<SalesOverviewState>();
+    final lockSalesPerson = state.mobileAccess.shouldScopeSalesData;
     return RefreshIndicator(
       onRefresh: () => _loadCustomers(forceRemote: true),
       child: ListView(
         padding: SalesUi.screenPaddingOf(context),
         children: [
           _CustomerAnalyticsFilterBar(
-            month: _filterMonth,
+            from: _fromDate,
+            to: _toDate,
             selectedCompany: _selectedCompany,
             companies: _companyOptions,
+            selectedSalesPerson: _selectedSalesPerson,
+            salesPersons: _salesPersonOptions,
+            lockSalesPerson: lockSalesPerson,
             basedOn: _basedOn,
             basedOnOptions: _basedOnOptions,
+            range: _range,
+            rangeOptions: _rangeOptions,
             loading: _filterLoading,
-            onPickMonth: _pickMonth,
+            onPickFrom: () => _pickDate(isFrom: true),
+            onPickTo: () => _pickDate(isFrom: false),
             onCompanyChanged: _setCompany,
+            onSalesPersonChanged: _setSalesPerson,
             onBasedOnChanged: _setBasedOn,
+            onRangeChanged: _setRange,
+            onSearchSalesPerson: (query) async {
+              final names = await state.searchSellingFilterNames(
+                doctype: 'Sales Person',
+                query: query,
+              );
+              return [
+                for (final name in names) ErpItemOption(id: name, label: name),
+              ];
+            },
           ),
           SalesUi.gap(18),
           SalesInfoCard(
@@ -317,7 +399,7 @@ class _SalesTopCustomersTabState extends State<SalesTopCustomersTab> {
                 CollectionSectionHeader(
                   title: 'Ranking Customer',
                   subtitle:
-                      'Sales Analytics • $_basedOn • Value • ${_monthLabel(_filterMonth)}',
+                      'Sales Analytics by Sales Person • $_basedOn • $_range • Value • ${_dayKey(_fromDate)} - ${_dayKey(_toDate)}',
                   icon: Icons.groups_2_rounded,
                   trailing: IconButton.filledTonal(
                     tooltip: 'Export CSV',
@@ -332,9 +414,9 @@ class _SalesTopCustomersTabState extends State<SalesTopCustomersTab> {
                   ErpErrorBox(message: _error!)
                 else if (_customers.isEmpty)
                   ErpEmptyState(
-                    title: 'Belum ada customer pada bulan ini',
+                    title: 'Belum ada customer pada periode ini',
                     message:
-                        'Ranking customer dibaca dari Sales Analytics $_basedOn sesuai bulan yang dipilih.',
+                        'Ranking customer dibaca dari Sales Analytics by Sales Person $_basedOn sesuai tanggal dan sales person yang dipilih.',
                   )
                 else
                   ..._customers.map((row) => _CustomerRankingCard(row: row)),
@@ -349,26 +431,46 @@ class _SalesTopCustomersTabState extends State<SalesTopCustomersTab> {
 
 class _CustomerAnalyticsFilterBar extends StatelessWidget {
   const _CustomerAnalyticsFilterBar({
-    required this.month,
+    required this.from,
+    required this.to,
     required this.selectedCompany,
     required this.companies,
+    required this.selectedSalesPerson,
+    required this.salesPersons,
+    required this.lockSalesPerson,
     required this.basedOn,
     required this.basedOnOptions,
+    required this.range,
+    required this.rangeOptions,
     required this.loading,
-    required this.onPickMonth,
+    required this.onPickFrom,
+    required this.onPickTo,
     required this.onCompanyChanged,
+    required this.onSalesPersonChanged,
     required this.onBasedOnChanged,
+    required this.onRangeChanged,
+    required this.onSearchSalesPerson,
   });
 
-  final DateTime month;
+  final DateTime from;
+  final DateTime to;
   final String selectedCompany;
   final List<String> companies;
+  final String selectedSalesPerson;
+  final List<String> salesPersons;
+  final bool lockSalesPerson;
   final String basedOn;
   final List<String> basedOnOptions;
+  final String range;
+  final List<String> rangeOptions;
   final bool loading;
-  final VoidCallback onPickMonth;
+  final VoidCallback onPickFrom;
+  final VoidCallback onPickTo;
   final ValueChanged<String?> onCompanyChanged;
+  final ValueChanged<String?> onSalesPersonChanged;
   final ValueChanged<String> onBasedOnChanged;
+  final ValueChanged<String> onRangeChanged;
+  final Future<List<ErpItemOption>> Function(String query) onSearchSalesPerson;
 
   @override
   Widget build(BuildContext context) {
@@ -384,15 +486,34 @@ class _CustomerAnalyticsFilterBar extends StatelessWidget {
         children: [
           InkWell(
             borderRadius: BorderRadius.circular(14),
-            onTap: loading ? null : onPickMonth,
+            onTap: loading ? null : onPickFrom,
             child: InputDecorator(
               decoration: const InputDecoration(
-                labelText: 'Bulan',
+                labelText: 'Dari Tanggal',
                 prefixIcon: Icon(Icons.calendar_month_rounded),
                 suffixIcon: Icon(Icons.expand_more_rounded),
               ),
               child: Text(
-                _monthLabel(month),
+                _dateLabel(from),
+                style: const TextStyle(
+                  color: AppColors.navy,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: loading ? null : onPickTo,
+            child: InputDecorator(
+              decoration: const InputDecoration(
+                labelText: 'Sampai Tanggal',
+                prefixIcon: Icon(Icons.event_rounded),
+                suffixIcon: Icon(Icons.expand_more_rounded),
+              ),
+              child: Text(
+                _dateLabel(to),
                 style: const TextStyle(
                   color: AppColors.navy,
                   fontWeight: FontWeight.w800,
@@ -415,6 +536,41 @@ class _CustomerAnalyticsFilterBar extends StatelessWidget {
             ],
             onSelected: loading ? (_) {} : onCompanyChanged,
           ),
+          const SizedBox(height: 12),
+          if (lockSalesPerson)
+            InputDecorator(
+              decoration: const InputDecoration(
+                labelText: 'Sales Person',
+                prefixIcon: Icon(Icons.person_outline_rounded),
+              ),
+              child: Text(
+                selectedSalesPerson.isEmpty
+                    ? 'Sales login'
+                    : selectedSalesPerson,
+                style: const TextStyle(
+                  color: AppColors.navy,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            )
+          else
+            ErpSearchableFilterField(
+              label: 'Sales Person',
+              selectedId: selectedSalesPerson.isEmpty
+                  ? null
+                  : selectedSalesPerson,
+              decoration: const InputDecoration(
+                labelText: 'Sales Person',
+                prefixIcon: Icon(Icons.person_search_rounded),
+              ),
+              allLabel: 'Semua',
+              options: [
+                for (final salesPerson in salesPersons)
+                  ErpItemOption(id: salesPerson, label: salesPerson),
+              ],
+              onSearch: loading ? null : onSearchSalesPerson,
+              onSelected: loading ? (_) {} : onSalesPersonChanged,
+            ),
           const SizedBox(height: 12),
           const Text(
             'Based On',
@@ -440,6 +596,32 @@ class _CustomerAnalyticsFilterBar extends StatelessWidget {
                     onTap: loading
                         ? null
                         : () => onBasedOnChanged(basedOnOptions[i]),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            'Range',
+            style: TextStyle(
+              color: AppColors.slate,
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              for (var i = 0; i < rangeOptions.length; i++) ...[
+                if (i > 0) const SizedBox(width: 8),
+                Expanded(
+                  child: _BasedOnChip(
+                    label: rangeOptions[i],
+                    selected: range == rangeOptions[i],
+                    onTap: loading
+                        ? null
+                        : () => onRangeChanged(rangeOptions[i]),
                   ),
                 ),
               ],
@@ -559,7 +741,7 @@ class _CustomerRankingCard extends StatelessWidget {
   }
 }
 
-String _monthLabel(DateTime date) {
+String _dateLabel(DateTime date) {
   const names = [
     'Januari',
     'Februari',
@@ -575,5 +757,5 @@ String _monthLabel(DateTime date) {
     'Desember',
   ];
   if (date.month < 1 || date.month > 12) return '-';
-  return '${names[date.month - 1]} ${date.year}';
+  return '${date.day.toString().padLeft(2, '0')} ${names[date.month - 1]} ${date.year}';
 }

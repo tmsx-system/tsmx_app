@@ -96,12 +96,16 @@ class SalesOverviewState extends AppStateProxyNotifier {
     required DateTime to,
     String? company,
     String basedOn = 'Sales Order',
+    String? salesPerson,
+    String range = 'Monthly',
   }) {
     return appState.fetchTopCustomersFromSalesAnalytics(
       from: from,
       to: to,
       company: company,
       basedOn: basedOn,
+      salesPerson: salesPerson,
+      range: range,
     );
   }
 

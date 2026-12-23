@@ -125,6 +125,8 @@ class _SalesMainScreenState extends State<SalesMainScreen> {
           ),
         ),
       );
+    }
+    if (sellingSegments.isNotEmpty) {
       entries.add(
         _SalesMenuEntry(
           key: 'top_customers',

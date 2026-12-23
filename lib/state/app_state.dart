@@ -2910,31 +2910,53 @@ class AppState with ChangeNotifier {
     required DateTime to,
     String? company,
     String basedOn = 'Sales Order',
+    String? salesPerson,
+    String range = 'Monthly',
     int? limit,
   }) async {
     await _frappeService.ensureLoggedIn();
+    var selectedFrom = from;
+    var selectedTo = to;
+    if (selectedFrom.isAfter(selectedTo)) {
+      final swapped = selectedFrom;
+      selectedFrom = selectedTo;
+      selectedTo = swapped;
+    }
     final selectedCompany = company?.trim() ?? '';
     final selectedBasedOn = switch (basedOn.trim()) {
       'Delivery Note' => 'Delivery Note',
       'Sales Invoice' => 'Sales Invoice',
       _ => 'Sales Order',
     };
+    final explicitSalesPerson = salesPerson?.trim() ?? '';
+    final scopedSalesPerson = _shouldScopeSalesData
+        ? await _salesPersonScopeName()
+        : explicitSalesPerson;
+    final selectedSalesPerson = scopedSalesPerson?.trim() ?? '';
+    final selectedRange = switch (range.trim()) {
+      'Weekly' => 'Weekly',
+      'Quarterly' => 'Quarterly',
+      'Yearly' => 'Yearly',
+      _ => 'Monthly',
+    };
     final response = await _frappeService.callMethod(
       'frappe.desk.query_report.run',
       args: {
-        'report_name': 'Sales Analytics',
+        'report_name': 'Sales Analytics by Sales Person',
         'filters': {
           'tree_type': 'Customer',
+          'document_type': selectedBasedOn,
           'doc_type': selectedBasedOn,
           'based_on': selectedBasedOn,
           'value_quantity': 'Value',
-          'from_date': DateRangePresets.toFrappeDate(from),
-          'to_date': DateRangePresets.toFrappeDate(to),
+          'range': selectedRange,
+          'from_date': DateRangePresets.toFrappeDate(selectedFrom),
+          'to_date': DateRangePresets.toFrappeDate(selectedTo),
           if (selectedCompany.isNotEmpty) 'company': selectedCompany,
-          'range': 'Monthly',
-          'show_aggregate_value_from_subsidiary_companies': 0,
+          if (selectedSalesPerson.isNotEmpty)
+            'sales_person': selectedSalesPerson,
         },
-        'ignore_prepared_report': true,
+        'ignore_prepared_report': false,
         'are_default_filters': false,
       },
     );
@@ -2943,25 +2965,39 @@ class AppState with ChangeNotifier {
 
     final columns = _queryReportColumns(report['columns']);
     final rows = _queryReportRows(report['result'] ?? report['data']);
-    final ranked = <SalesPersonCustomerRanking>[];
+    final mappedRows = <Map<String, dynamic>>[];
+    var hasCustomerIndent = false;
     for (final row in rows) {
-      final mapped = _queryReportRowMap(row, columns);
-      if (mapped.isEmpty || _isQueryReportTotalRow(mapped)) continue;
+      final mapped = _salesAnalyticsBySalesPersonRowMap(row, columns);
+      if (mapped.isEmpty || _isSalesAnalyticsTotalRow(mapped)) continue;
+      mappedRows.add(mapped);
+      if (NumParse.asInt(mapped['indent']) > 0) hasCustomerIndent = true;
+    }
+
+    final totals = <String, SalesPersonCustomerRanking>{};
+    for (final mapped in mappedRows) {
+      if (hasCustomerIndent && NumParse.asInt(mapped['indent']) == 0) {
+        continue;
+      }
       final customer = _salesAnalyticsCustomerId(mapped);
       if (customer.isEmpty) continue;
       final amount = _salesAnalyticsCustomerAmount(mapped, columns);
       if (amount <= 0) continue;
-      ranked.add(
-        SalesPersonCustomerRanking(
-          salesPerson: '',
-          customer: customer,
-          customerName: _salesAnalyticsCustomerName(mapped, customer),
-          amount: amount,
-          orderCount: 0,
-          rank: 0,
-        ),
+      final previous = totals[customer];
+      totals[customer] = SalesPersonCustomerRanking(
+        salesPerson: selectedSalesPerson.isNotEmpty
+            ? selectedSalesPerson
+            : (mapped['sales_person']?.toString().trim() ??
+                  previous?.salesPerson ??
+                  ''),
+        customer: customer,
+        customerName: _salesAnalyticsCustomerName(mapped, customer),
+        amount: (previous?.amount ?? 0) + amount,
+        orderCount: 0,
+        rank: 0,
       );
     }
+    final ranked = totals.values.toList();
 
     ranked.sort((a, b) {
       final amountComparison = b.amount.compareTo(a.amount);
@@ -2983,48 +3019,184 @@ class AppState with ChangeNotifier {
     ];
   }
 
-  String _salesAnalyticsCustomerId(Map<String, dynamic> row) {
-    for (final key in const ['entity', 'customer', 'name', 'Customer']) {
-      final value = row[key]?.toString().trim() ?? '';
-      if (value.isNotEmpty && value.toLowerCase() != 'total') return value;
+  Map<String, dynamic> _salesAnalyticsBySalesPersonRowMap(
+    dynamic row,
+    List<Map<String, dynamic>> columns,
+  ) {
+    if (row is Map) {
+      final mapped = <String, dynamic>{};
+      for (final entry in row.entries) {
+        final key = _normalizeSalesAnalyticsColumnKey(entry.key.toString());
+        if (key.isEmpty) continue;
+        mapped[key] = entry.value;
+        mapped[entry.key.toString()] = entry.value;
+      }
+      return mapped;
+    }
+    if (row is! List) return const {};
+    final mapped = <String, dynamic>{};
+    for (var i = 0; i < row.length; i++) {
+      final value = row[i];
+      if (i < columns.length) {
+        final column = columns[i];
+        for (final raw in [
+          column['fieldname'],
+          column['field'],
+          column['label'],
+        ]) {
+          final key = _normalizeSalesAnalyticsColumnKey(raw?.toString() ?? '');
+          if (key.isEmpty) continue;
+          mapped[key] = value;
+        }
+      }
+      mapped['col_$i'] = value;
+    }
+    if ((mapped['customer']?.toString().trim() ?? '').isEmpty &&
+        (mapped['group_value']?.toString().trim() ?? '').isNotEmpty) {
+      mapped['customer'] = mapped['group_value'];
+    }
+    if ((mapped['customer_name']?.toString().trim() ?? '').isEmpty &&
+        (mapped['group_name']?.toString().trim() ?? '').isNotEmpty) {
+      mapped['customer_name'] = mapped['group_name'];
+    }
+    if ((mapped['customer']?.toString().trim() ?? '').isEmpty &&
+        row.isNotEmpty) {
+      mapped['customer'] = row.first;
+    }
+    if ((mapped['customer_name']?.toString().trim() ?? '').isEmpty &&
+        row.length > 1) {
+      mapped['customer_name'] = row[1];
+    }
+    return mapped;
+  }
+
+  String _normalizeSalesAnalyticsColumnKey(String raw) {
+    final text = raw.trim();
+    if (text.isEmpty) return '';
+    return text.split(':').first.trim();
+  }
+
+  bool _isSalesAnalyticsTotalRow(Map<String, dynamic> row) {
+    for (final key in const [
+      'customer',
+      'customer_name',
+      'entity',
+      'entity_name',
+      'group_value',
+      'group_name',
+      'Customer',
+      'Customer Name',
+    ]) {
+      final value = row[key]?.toString().trim().toLowerCase() ?? '';
+      if (value == 'total') return true;
+    }
+    return false;
+  }
+
+  String _salesAnalyticsRowValue(
+    Map<String, dynamic> row,
+    List<String> aliases,
+  ) {
+    for (final alias in aliases) {
+      final direct = row[alias]?.toString().trim() ?? '';
+      if (direct.isNotEmpty) return direct;
+    }
+    final wanted = aliases.map((alias) => alias.toLowerCase()).toSet();
+    for (final entry in row.entries) {
+      final key = _normalizeSalesAnalyticsColumnKey(
+        entry.key.toString(),
+      ).toLowerCase();
+      if (!wanted.contains(key)) continue;
+      final value = entry.value?.toString().trim() ?? '';
+      if (value.isNotEmpty) return value;
     }
     return '';
+  }
+
+  String _salesAnalyticsCustomerId(Map<String, dynamic> row) {
+    final value = _salesAnalyticsRowValue(row, const [
+      'group_value',
+      'entity',
+      'customer',
+      'Customer',
+      'name',
+    ]);
+    if (value.isEmpty || value.toLowerCase() == 'total') return '';
+    return value;
   }
 
   String _salesAnalyticsCustomerName(
     Map<String, dynamic> row,
     String customer,
   ) {
-    for (final key in const ['entity_name', 'customer_name', 'Customer Name']) {
-      final value = row[key]?.toString().trim() ?? '';
-      if (value.isNotEmpty) return value;
-    }
-    return customer;
+    final value = _salesAnalyticsRowValue(row, const [
+      'group_name',
+      'entity_name',
+      'customer_name',
+      'Customer Name',
+    ]);
+    return value.isEmpty ? customer : value;
   }
 
   double _salesAnalyticsCustomerAmount(
     Map<String, dynamic> row,
     List<Map<String, dynamic>> columns,
   ) {
-    final total = NumParse.asDouble(row['total'] ?? row['Total']);
+    final total = NumParse.asDouble(
+      row['total'] ??
+          row['Total'] ??
+          _salesAnalyticsRowValue(row, const ['total', 'Total']),
+    );
     if (total > 0) return total;
     var amount = 0.0;
+    final seen = <String>{};
     for (final column in columns) {
-      final fieldname =
-          column['fieldname']?.toString() ?? column['field']?.toString() ?? '';
-      if (fieldname.isEmpty) continue;
-      final label = (column['label']?.toString() ?? fieldname).toLowerCase();
+      final fieldname = _normalizeSalesAnalyticsColumnKey(
+        column['fieldname']?.toString() ??
+            column['field']?.toString() ??
+            column['label']?.toString() ??
+            '',
+      );
+      if (fieldname.isEmpty || !seen.add(fieldname.toLowerCase())) continue;
+      final label = _normalizeSalesAnalyticsColumnKey(
+        column['label']?.toString() ?? fieldname,
+      ).toLowerCase();
       if (label == 'total' || fieldname.toLowerCase() == 'total') {
-        final value = NumParse.asDouble(row[fieldname]);
+        final value = NumParse.asDouble(row[fieldname] ?? row[column['label']]);
         if (value > 0) return value;
       }
-      if (RegExp(
-        r'(jan|feb|mar|apr|may|mei|jun|jul|aug|agu|sep|oct|okt|nov|dec|des)',
-      ).hasMatch(label)) {
-        amount += NumParse.asDouble(row[fieldname]);
+      if (_isSalesAnalyticsPeriodLabel(label) ||
+          _isSalesAnalyticsPeriodLabel(fieldname.toLowerCase()) ||
+          _isSalesAnalyticsPeriodField(fieldname)) {
+        amount += NumParse.asDouble(row[fieldname] ?? row[column['label']]);
+      }
+    }
+    if (amount > 0) return amount;
+    for (final entry in row.entries) {
+      final label = _normalizeSalesAnalyticsColumnKey(
+        entry.key.toString(),
+      ).toLowerCase();
+      if (label == 'total') {
+        final value = NumParse.asDouble(entry.value);
+        if (value > 0) return value;
+      }
+      if (_isSalesAnalyticsPeriodLabel(label) ||
+          _isSalesAnalyticsPeriodField(label)) {
+        amount += NumParse.asDouble(entry.value);
       }
     }
     return amount;
+  }
+
+  bool _isSalesAnalyticsPeriodLabel(String label) {
+    return RegExp(
+          r'(jan|feb|mar|apr|may|mei|jun|jul|aug|agu|sep|oct|okt|nov|dec|des|week|minggu|quarter|kuartal|\bq[1-4]\b)',
+        ).hasMatch(label) ||
+        RegExp(r'^\d{4}$').hasMatch(label.trim());
+  }
+
+  bool _isSalesAnalyticsPeriodField(String fieldname) {
+    return RegExp(r'^period_\d+$').hasMatch(fieldname.trim().toLowerCase());
   }
 
   Future<List<SalesPersonCustomerRanking>> fetchTopCustomersBySalesPerson({
@@ -8678,6 +8850,11 @@ class AppState with ChangeNotifier {
   Map<String, dynamic>? _queryReportPayload(dynamic response) {
     if (response is! Map) return null;
     final map = Map<String, dynamic>.from(response);
+    if (map['result'] != null ||
+        map['columns'] != null ||
+        map['data'] != null) {
+      return map;
+    }
     final message = map['message'];
     if (message is Map) return Map<String, dynamic>.from(message);
     return map;
