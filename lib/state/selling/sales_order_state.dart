@@ -29,6 +29,8 @@ class SalesOrderState extends AppStateProxyNotifier {
   String? _salesOrderStatus;
   int _salesOrderQueryVersion = 0;
   Future<void>? _salesOrdersFetchInFlight;
+  Set<String>? _salesOrderFieldNames;
+  String? _salesOrderFieldSite;
   SellingFilterState filterState;
 
   @override
@@ -193,24 +195,7 @@ class SalesOrderState extends AppStateProxyNotifier {
     ];
     final rows = await _fetchResourceWithFieldFallback(
       doctype: 'Sales Order',
-      fields: const [
-        'name',
-        'owner',
-        'customer',
-        'customer_name',
-        'grand_total',
-        'status',
-        'workflow_state',
-        'docstatus',
-        'transaction_date',
-        'delivery_date',
-        'total_qty',
-        'per_delivered',
-        'per_billed',
-        'modified',
-        'custom_status_warehouse',
-        'po_no',
-      ],
+      fields: await _salesOrderListFields(),
       limit: _documentPageSize,
       limitStart: limitStart,
       orderBy: 'modified desc',
@@ -266,6 +251,62 @@ class SalesOrderState extends AppStateProxyNotifier {
         .toList();
   }
 
+  Future<List<String>> _salesOrderListFields() async {
+    const baseFields = [
+      'name',
+      'owner',
+      'customer',
+      'customer_name',
+      'grand_total',
+      'status',
+      'workflow_state',
+      'docstatus',
+      'transaction_date',
+      'delivery_date',
+      'total_qty',
+      'per_delivered',
+      'per_billed',
+      'modified',
+      'po_no',
+    ];
+    final availableFields = await _loadSalesOrderFieldNames();
+    return [
+      ...baseFields,
+      if (availableFields.isEmpty ||
+          availableFields.contains('custom_status_warehouse'))
+        'custom_status_warehouse',
+    ];
+  }
+
+  Future<Set<String>> _loadSalesOrderFieldNames() async {
+    final site = appState.selectedSiteBaseUrl.trim();
+    final cached = _salesOrderFieldNames;
+    if (cached != null && _salesOrderFieldSite == site) return cached;
+
+    final names = <String>{};
+    try {
+      final message = await appState.frappeService.callMethod(
+        'frappe.desk.form.load.getdoctype',
+        args: {'doctype': 'Sales Order'},
+      );
+      if (message is Map && message['docs'] is List) {
+        for (final doc in (message['docs'] as List).whereType<Map>()) {
+          if (doc['name']?.toString() != 'Sales Order') continue;
+          final fields = doc['fields'];
+          if (fields is! List) continue;
+          for (final field in fields.whereType<Map>()) {
+            final name = field['fieldname']?.toString().trim() ?? '';
+            if (name.isNotEmpty) names.add(name);
+          }
+        }
+      }
+    } catch (_) {}
+
+    _salesOrderFieldSite = site;
+    _salesOrderFieldNames = names;
+    return names;
+  }
+
   Future<List<Map<String, dynamic>>> _fetchResourceWithFieldFallback({
     required String doctype,
     required List<String> fields,
@@ -280,7 +321,7 @@ class SalesOrderState extends AppStateProxyNotifier {
     while (remainingFields.isNotEmpty) {
       try {
         if (_usesSalesTeamChildFilter(filters)) {
-          return appState.frappeService.fetchReportView(
+          return await appState.frappeService.fetchReportView(
             doctype,
             fields: remainingFields,
             limit: limit,
