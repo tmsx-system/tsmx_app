@@ -54,6 +54,7 @@ class WarehouseStockState extends AppStateProxyNotifier {
   String _inventoryStatusFilter = 'all';
   String _inventorySort = 'urgent_first';
   Map<String, _WarehouseItemMeta> _inventorySearchItemMeta = const {};
+  final Map<String, List<StockUomConversion>> _itemUomConversions = {};
   Future<void>? _warehousesFetchInFlight;
   Future<void>? _inventoryFetchInFlight;
   List<InventoryItem>? _inventorySnapshotCache;
@@ -190,6 +191,7 @@ class WarehouseStockState extends AppStateProxyNotifier {
     _inventoryQueryVersion++;
     _inventoryNextStart = 0;
     _inventorySearchItemMeta = const {};
+    _itemUomConversions.clear();
     _warehousesFetchInFlight = null;
     _inventoryFetchInFlight = null;
     _warehouseBatchInFlight = null;
@@ -241,13 +243,7 @@ class WarehouseStockState extends AppStateProxyNotifier {
         'Warehouse',
         fields:
             fields ??
-            const [
-              'name',
-              'warehouse_name',
-              'company',
-              'is_group',
-              'disabled',
-            ],
+            const ['name', 'warehouse_name', 'company', 'is_group', 'disabled'],
         filters: filters,
         orderBy: orderBy ?? 'modified desc',
         limit: 500,
@@ -268,10 +264,7 @@ class WarehouseStockState extends AppStateProxyNotifier {
           orderBy: 'name asc',
         );
       } catch (_) {
-        rows = await fetch(
-          fields: const ['name'],
-          orderBy: 'name asc',
-        );
+        rows = await fetch(fields: const ['name'], orderBy: 'name asc');
       }
     }
 
@@ -341,10 +334,7 @@ class WarehouseStockState extends AppStateProxyNotifier {
     if (selectedCompany.isNotEmpty &&
         found.any((row) => row.company == selectedCompany)) {
       found = found
-          .where(
-            (row) =>
-                row.company.isEmpty || row.company == selectedCompany,
-          )
+          .where((row) => row.company.isEmpty || row.company == selectedCompany)
           .toList();
     }
     if (found.isNotEmpty) {
@@ -358,10 +348,7 @@ class WarehouseStockState extends AppStateProxyNotifier {
     return found;
   }
 
-  List<WarehouseInfo> _filterLocalWarehouses(
-    String query, {
-    String? company,
-  }) {
+  List<WarehouseInfo> _filterLocalWarehouses(String query, {String? company}) {
     final q = query.trim().toLowerCase();
     final selectedCompany = company?.trim() ?? '';
     return _warehouses.where((row) {
@@ -845,10 +832,79 @@ class WarehouseStockState extends AppStateProxyNotifier {
       items.map((item) => item.sku).where((sku) => sku.isNotEmpty).toSet(),
     );
     final itemMeta = {...fetchedItemMeta, ..._inventorySearchItemMeta};
-    return [
+    final withMeta = [
       for (final item in items)
         (itemMeta[item.sku]?.applyTo(item) ?? item).withRecalculatedStatus(),
     ];
+    final conversions = await _fetchItemUomConversions(
+      withMeta.map((item) => item.sku).where((sku) => sku.isNotEmpty).toSet(),
+    );
+    return [
+      for (final item in withMeta)
+        item.copyWith(
+          alternateUoms: _alternateUomsFor(item, conversions[item.sku]),
+        ),
+    ];
+  }
+
+  List<StockUomConversion> _alternateUomsFor(
+    InventoryItem item,
+    List<StockUomConversion>? conversions,
+  ) {
+    if (conversions == null || conversions.isEmpty) return const [];
+    final stockUom = item.uom.trim().toLowerCase();
+    return [
+      for (final conversion in conversions)
+        if (conversion.uom.trim().isNotEmpty &&
+            conversion.conversionFactor > 0 &&
+            conversion.uom.trim().toLowerCase() != stockUom)
+          conversion,
+    ];
+  }
+
+  Future<Map<String, List<StockUomConversion>>> _fetchItemUomConversions(
+    Set<String> itemCodes,
+  ) async {
+    if (itemCodes.isEmpty) return const {};
+    final missing = itemCodes
+        .where((code) => !_itemUomConversions.containsKey(code))
+        .toList();
+    const batchSize = 8;
+    for (var start = 0; start < missing.length; start += batchSize) {
+      final end = (start + batchSize).clamp(0, missing.length);
+      final batch = missing.sublist(start, end);
+      final loaded = await Future.wait(batch.map(_conversionsFromItem));
+      for (var i = 0; i < batch.length; i++) {
+        _itemUomConversions[batch[i]] = loaded[i];
+      }
+    }
+    return {
+      for (final code in itemCodes)
+        code: _itemUomConversions[code] ?? const <StockUomConversion>[],
+    };
+  }
+
+  Future<List<StockUomConversion>> _conversionsFromItem(String itemCode) async {
+    try {
+      final doc = await frappeService.fetchDocument('Item', itemCode);
+      final rows = doc['uoms'];
+      if (rows is! List) return const [];
+      final conversions = <StockUomConversion>[];
+      for (final row in rows.whereType<Map>()) {
+        final uom = row['uom']?.toString().trim() ?? '';
+        final factor = NumParse.asDouble(row['conversion_factor']);
+        if (uom.isEmpty || factor <= 0) continue;
+        if (conversions.any(
+          (item) => item.uom.toLowerCase() == uom.toLowerCase(),
+        )) {
+          continue;
+        }
+        conversions.add(StockUomConversion(uom: uom, conversionFactor: factor));
+      }
+      return conversions;
+    } catch (_) {
+      return const [];
+    }
   }
 
   List<List<dynamic>>? _inventoryServerFilters() {
@@ -1384,10 +1440,9 @@ class WarehouseStockState extends AppStateProxyNotifier {
       'set_posting_time': setPostingTime ? 1 : 0,
       'posting_date': DateRangePresets.toFrappeDate(when),
       if (setPostingTime)
-        'posting_time':
-            (postingTime?.trim().isNotEmpty == true)
-                ? postingTime!.trim()
-                : _formatPostingTime(when),
+        'posting_time': (postingTime?.trim().isNotEmpty == true)
+            ? postingTime!.trim()
+            : _formatPostingTime(when),
       if (fromWarehouse?.trim().isNotEmpty == true)
         'from_warehouse': fromWarehouse!.trim(),
       if (toWarehouse?.trim().isNotEmpty == true)
@@ -1434,10 +1489,9 @@ class WarehouseStockState extends AppStateProxyNotifier {
       'set_posting_time': setPostingTime ? 1 : 0,
       'posting_date': DateRangePresets.toFrappeDate(when),
       if (setPostingTime)
-        'posting_time':
-            (postingTime?.trim().isNotEmpty == true)
-                ? postingTime!.trim()
-                : _formatPostingTime(when),
+        'posting_time': (postingTime?.trim().isNotEmpty == true)
+            ? postingTime!.trim()
+            : _formatPostingTime(when),
       if (fromWarehouse?.trim().isNotEmpty == true)
         'from_warehouse': fromWarehouse!.trim()
       else
@@ -1488,27 +1542,27 @@ class WarehouseStockState extends AppStateProxyNotifier {
       throw Exception('Tambahkan minimal satu item.');
     }
 
-    final created = await appState.frappeService.createDocument(
-      'Stock Reconciliation',
-      {
-        'company': company.trim(),
-        'purpose': purpose.trim().isEmpty ? 'Stock Reconciliation' : purpose.trim(),
-        if (namingSeries?.trim().isNotEmpty == true)
-          'naming_series': namingSeries!.trim(),
-        'posting_date': DateRangePresets.toFrappeDate(
-          postingDate ?? DateTime.now(),
-        ),
-        if ((postingTime ?? '').trim().isNotEmpty)
-          'posting_time': postingTime!.trim(),
-        if (warehouse?.trim().isNotEmpty == true)
-          'set_warehouse': warehouse!.trim(),
-        if (expenseAccount?.trim().isNotEmpty == true)
-          'expense_account': expenseAccount!.trim(),
-        if (costCenter?.trim().isNotEmpty == true)
-          'cost_center': costCenter!.trim(),
-        'items': items,
-      },
-    );
+    final created = await appState.frappeService
+        .createDocument('Stock Reconciliation', {
+          'company': company.trim(),
+          'purpose': purpose.trim().isEmpty
+              ? 'Stock Reconciliation'
+              : purpose.trim(),
+          if (namingSeries?.trim().isNotEmpty == true)
+            'naming_series': namingSeries!.trim(),
+          'posting_date': DateRangePresets.toFrappeDate(
+            postingDate ?? DateTime.now(),
+          ),
+          if ((postingTime ?? '').trim().isNotEmpty)
+            'posting_time': postingTime!.trim(),
+          if (warehouse?.trim().isNotEmpty == true)
+            'set_warehouse': warehouse!.trim(),
+          if (expenseAccount?.trim().isNotEmpty == true)
+            'expense_account': expenseAccount!.trim(),
+          if (costCenter?.trim().isNotEmpty == true)
+            'cost_center': costCenter!.trim(),
+          'items': items,
+        });
     await refreshStockReconciliations(company: company);
     return created;
   }
@@ -2077,7 +2131,9 @@ class WarehouseStockState extends AppStateProxyNotifier {
     final query = search?.trim() ?? '';
     final statusFilter = status?.trim() ?? '';
     final companyFilter = company?.trim() ?? '';
-    final from = fromDate == null ? '' : DateRangePresets.toFrappeDate(fromDate);
+    final from = fromDate == null
+        ? ''
+        : DateRangePresets.toFrappeDate(fromDate);
     final to = toDate == null ? '' : DateRangePresets.toFrappeDate(toDate);
     var fields = <String>[
       'name',
@@ -2184,14 +2240,13 @@ class WarehouseStockState extends AppStateProxyNotifier {
         continue;
       }
       if (companyFilter.isNotEmpty &&
-          request.company.trim().toLowerCase() !=
-              companyFilter.toLowerCase()) {
+          request.company.trim().toLowerCase() != companyFilter.toLowerCase()) {
         continue;
       }
       if (!_matchesMaterialRequestDate(request, fromDate, toDate)) continue;
       if (query.isNotEmpty) {
-        final haystack =
-            '${request.id} ${request.title} ${request.company}'.toLowerCase();
+        final haystack = '${request.id} ${request.title} ${request.company}'
+            .toLowerCase();
         if (!haystack.contains(query.toLowerCase())) continue;
       }
       requests.add(request);

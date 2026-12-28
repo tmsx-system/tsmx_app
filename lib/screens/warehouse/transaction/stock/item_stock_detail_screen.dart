@@ -227,6 +227,24 @@ class _ItemStockDetailScreenState extends State<ItemStockDetailScreen> {
               ),
             ],
           ),
+          if (widget.item.alternateUoms.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Container(
+              width: double.infinity,
+              height: 1,
+              color: AppColors.primary.withValues(alpha: 0.16),
+            ),
+            const SizedBox(height: 6),
+            for (final conversion in widget.item.alternateUoms)
+              Text(
+                '→ ${formatStockQty(conversion.quantityFromStock(widget.item.quantity))} ${conversion.uom}',
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.primary,
+                ),
+              ),
+          ],
           if (contextLabel.isNotEmpty) ...[
             const SizedBox(height: 6),
             Text(

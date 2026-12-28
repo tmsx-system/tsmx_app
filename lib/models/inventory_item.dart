@@ -2,6 +2,44 @@ import '../utils/num_parse.dart';
 
 enum StockStatus { inStock, lowStock, urgent }
 
+class StockUomConversion {
+  final String uom;
+  final double conversionFactor;
+
+  const StockUomConversion({required this.uom, required this.conversionFactor});
+
+  double quantityFromStock(num stockQty) {
+    if (conversionFactor <= 0) return 0;
+    return stockQty / conversionFactor;
+  }
+}
+
+String formatStockQty(num value) {
+  final negative = value < 0;
+  final abs = value.abs();
+  final raw = abs == abs.roundToDouble()
+      ? abs.round().toString()
+      : abs.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
+  final parts = raw.split('.');
+  final grouped = _groupStockThousands(parts.first);
+  final formatted = parts.length == 2 ? '$grouped,${parts[1]}' : grouped;
+  return negative ? '-$formatted' : formatted;
+}
+
+String _groupStockThousands(String digits) {
+  final buffer = StringBuffer();
+  var count = 0;
+  for (var i = digits.length - 1; i >= 0; i--) {
+    buffer.write(digits[i]);
+    count++;
+    if (count == 3 && i > 0) {
+      buffer.write('.');
+      count = 0;
+    }
+  }
+  return buffer.toString().split('').reversed.join('');
+}
+
 class InventoryItem {
   final String sku;
   final String name;
@@ -12,6 +50,7 @@ class InventoryItem {
   final int minStockThreshold;
   final double unitValue;
   final String uom;
+  final List<StockUomConversion> alternateUoms;
   final StockStatus status;
 
   InventoryItem({
@@ -23,6 +62,7 @@ class InventoryItem {
     this.category,
     this.unitValue = 0,
     this.uom = '',
+    this.alternateUoms = const [],
     required this.status,
   });
 
@@ -35,6 +75,7 @@ class InventoryItem {
     String? category,
     double? unitValue,
     String? uom,
+    List<StockUomConversion>? alternateUoms,
     StockStatus? status,
   }) {
     return InventoryItem(
@@ -46,6 +87,7 @@ class InventoryItem {
       category: category ?? this.category,
       unitValue: unitValue ?? this.unitValue,
       uom: uom ?? this.uom,
+      alternateUoms: alternateUoms ?? this.alternateUoms,
       status: status ?? this.status,
     );
   }
@@ -121,6 +163,7 @@ class InventoryItem {
       category: category,
       unitValue: unitValue,
       uom: uom,
+      alternateUoms: const [],
       status: status,
     );
   }

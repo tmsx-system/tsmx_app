@@ -835,6 +835,24 @@ class _StockTabState extends State<StockTab>
                         color: AppColors.slate,
                       ),
                     ),
+                  if (item.alternateUoms.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Container(
+                      width: 72,
+                      height: 1,
+                      color: AppColors.primary.withValues(alpha: 0.18),
+                    ),
+                    const SizedBox(height: 4),
+                    for (final conversion in item.alternateUoms)
+                      Text(
+                        '→ ${formatStockQty(conversion.quantityFromStock(item.quantity))} ${conversion.uom}',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.primary,
+                        ),
+                      ),
+                  ],
                 ],
               ),
             ],
@@ -1280,9 +1298,8 @@ class _ItemGroupPickerSheetState extends State<_ItemGroupPickerSheet> {
                   return _WarehousePickerTile(
                     title: group,
                     selected: widget.selectedItemGroup == group,
-                    onTap: () => Navigator.of(
-                      context,
-                    ).pop(_ItemGroupPickerValue(group)),
+                    onTap: () =>
+                        Navigator.of(context).pop(_ItemGroupPickerValue(group)),
                   );
                 },
               ),
