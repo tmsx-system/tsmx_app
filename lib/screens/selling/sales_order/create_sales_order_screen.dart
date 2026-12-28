@@ -406,7 +406,9 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
         customerName == customerId ||
         customerName == 'Unknown Customer') {
       try {
-        final doc = await context.read<SalesOrderState>().frappeService
+        final doc = await context
+            .read<SalesOrderState>()
+            .frappeService
             .fetchDocument('Customer', customerId);
         customerName = doc['customer_name']?.toString().trim() ?? customerName;
         final team = doc['sales_team'];
@@ -602,24 +604,27 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
 
     setState(() => _loadingShippingAddresses = true);
     try {
-      final rows = await context.read<SalesOrderState>().frappeService.fetchResource(
-        'Address',
-        fields: const [
-          'name',
-          'address_line1',
-          'city',
-          'state',
-          'country',
-          'is_shipping_address',
-        ],
-        filters: [
-          ['disabled', '=', 0],
-          ['Dynamic Link', 'link_doctype', '=', 'Customer'],
-          ['Dynamic Link', 'link_name', '=', customer],
-        ],
-        orderBy: 'name asc',
-        limit: 100,
-      );
+      final rows = await context
+          .read<SalesOrderState>()
+          .frappeService
+          .fetchResource(
+            'Address',
+            fields: const [
+              'name',
+              'address_line1',
+              'city',
+              'state',
+              'country',
+              'is_shipping_address',
+            ],
+            filters: [
+              ['disabled', '=', 0],
+              ['Dynamic Link', 'link_doctype', '=', 'Customer'],
+              ['Dynamic Link', 'link_name', '=', customer],
+            ],
+            orderBy: 'name asc',
+            limit: 100,
+          );
       if (!mounted || _customerId != customer) return;
 
       final options = <_ShippingAddressOption>[];
@@ -650,12 +655,17 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
 
       final current = _selectedShippingAddressName?.trim() ?? '';
       String? selected;
-      if (current.isNotEmpty && options.any((option) => option.name == current)) {
+      if (current.isNotEmpty &&
+          options.any((option) => option.name == current)) {
         selected = current;
       } else if (current.isNotEmpty) {
         options.insert(
           0,
-          _ShippingAddressOption(name: current, subtitle: '', isShipping: false),
+          _ShippingAddressOption(
+            name: current,
+            subtitle: '',
+            isShipping: false,
+          ),
         );
         selected = current;
       } else {
@@ -1253,10 +1263,7 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
             );
           }
         } else {
-          _setControllerText(
-            row.rateController,
-            _formatRupiah(resolvedPrice),
-          );
+          _setControllerText(row.rateController, _formatRupiah(resolvedPrice));
           if (insight.discountAmount > 0) {
             _setControllerText(
               row.discountController,
@@ -1352,7 +1359,7 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
         customer.outstanding + _totalAmount > customer.creditLimit) {
       warnings.add(
         'Total order melewati limit kredit customer sebesar '
-        'Rp ${(customer.outstanding + _totalAmount - customer.creditLimit).toStringAsFixed(0)}.',
+        'Rp ${_formatRupiah(customer.outstanding + _totalAmount - customer.creditLimit)}.',
       );
     }
 
@@ -1474,7 +1481,9 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
     final cached = _itemUomCache[code];
     if (cached != null) return cached;
     try {
-      final doc = await context.read<SalesOrderState>().frappeService
+      final doc = await context
+          .read<SalesOrderState>()
+          .frappeService
           .fetchDocument('Item', code);
       final info = _itemUomsFromDoc(doc);
       _itemUomCache[code] = info;
@@ -2152,6 +2161,7 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
                 },
               );
             }
+
             return SafeArea(
               top: false,
               child: Padding(
@@ -2274,117 +2284,118 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
                             : RefreshIndicator(
                                 onRefresh: refreshCustomers,
                                 child: ListView.separated(
-                                physics: const AlwaysScrollableScrollPhysics(),
-                                shrinkWrap: true,
-                                padding: const EdgeInsets.fromLTRB(
-                                  12,
-                                  0,
-                                  12,
-                                  14,
-                                ),
-                                itemCount: customers.length,
-                                separatorBuilder: (context, index) =>
-                                    const SizedBox(height: 8),
-                                itemBuilder: (context, index) {
-                                  final customer = customers[index];
-                                  final selected =
-                                      customer.id == _customerId.trim();
-                                  return Material(
-                                    color: selected
-                                        ? AppColors.softGreen
-                                        : AppColors.background,
-                                    borderRadius: BorderRadius.circular(18),
-                                    child: InkWell(
+                                  physics:
+                                      const AlwaysScrollableScrollPhysics(),
+                                  shrinkWrap: true,
+                                  padding: const EdgeInsets.fromLTRB(
+                                    12,
+                                    0,
+                                    12,
+                                    14,
+                                  ),
+                                  itemCount: customers.length,
+                                  separatorBuilder: (context, index) =>
+                                      const SizedBox(height: 8),
+                                  itemBuilder: (context, index) {
+                                    final customer = customers[index];
+                                    final selected =
+                                        customer.id == _customerId.trim();
+                                    return Material(
+                                      color: selected
+                                          ? AppColors.softGreen
+                                          : AppColors.background,
                                       borderRadius: BorderRadius.circular(18),
-                                      onTap: () {
-                                        Navigator.pop(
-                                          sheetContext,
-                                          customer.id,
-                                        );
-                                      },
-                                      child: Container(
-                                        padding: const EdgeInsets.all(12),
-                                        decoration: BoxDecoration(
-                                          borderRadius: BorderRadius.circular(
-                                            18,
-                                          ),
-                                          border: Border.all(
-                                            color: selected
-                                                ? AppColors.primary.withValues(
-                                                    alpha: 0.28,
-                                                  )
-                                                : AppColors.border,
-                                          ),
-                                        ),
-                                        child: Row(
-                                          children: [
-                                            Container(
-                                              width: 38,
-                                              height: 38,
-                                              decoration: BoxDecoration(
-                                                color: AppColors.white,
-                                                borderRadius:
-                                                    BorderRadius.circular(14),
-                                              ),
-                                              child: const Icon(
-                                                Icons.storefront_rounded,
-                                                color: AppColors.primary,
-                                                size: 20,
-                                              ),
+                                      child: InkWell(
+                                        borderRadius: BorderRadius.circular(18),
+                                        onTap: () {
+                                          Navigator.pop(
+                                            sheetContext,
+                                            customer.id,
+                                          );
+                                        },
+                                        child: Container(
+                                          padding: const EdgeInsets.all(12),
+                                          decoration: BoxDecoration(
+                                            borderRadius: BorderRadius.circular(
+                                              18,
                                             ),
-                                            const SizedBox(width: 10),
-                                            Expanded(
-                                              child: Column(
-                                                crossAxisAlignment:
-                                                    CrossAxisAlignment.start,
-                                                children: [
-                                                  Text(
-                                                    customer.name,
-                                                    maxLines: 2,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    style: const TextStyle(
-                                                      color: AppColors.navy,
-                                                      fontWeight:
-                                                          FontWeight.w900,
-                                                    ),
-                                                  ),
-                                                  if (customer.name !=
-                                                      customer.id) ...[
-                                                    const SizedBox(height: 2),
+                                            border: Border.all(
+                                              color: selected
+                                                  ? AppColors.primary
+                                                        .withValues(alpha: 0.28)
+                                                  : AppColors.border,
+                                            ),
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              Container(
+                                                width: 38,
+                                                height: 38,
+                                                decoration: BoxDecoration(
+                                                  color: AppColors.white,
+                                                  borderRadius:
+                                                      BorderRadius.circular(14),
+                                                ),
+                                                child: const Icon(
+                                                  Icons.storefront_rounded,
+                                                  color: AppColors.primary,
+                                                  size: 20,
+                                                ),
+                                              ),
+                                              const SizedBox(width: 10),
+                                              Expanded(
+                                                child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
                                                     Text(
-                                                      customer.id,
-                                                      maxLines: 1,
+                                                      customer.name,
+                                                      maxLines: 2,
                                                       overflow:
                                                           TextOverflow.ellipsis,
                                                       style: const TextStyle(
-                                                        color: AppColors.slate,
-                                                        fontSize: 11,
+                                                        color: AppColors.navy,
                                                         fontWeight:
-                                                            FontWeight.w700,
+                                                            FontWeight.w900,
                                                       ),
                                                     ),
+                                                    if (customer.name !=
+                                                        customer.id) ...[
+                                                      const SizedBox(height: 2),
+                                                      Text(
+                                                        customer.id,
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: const TextStyle(
+                                                          color:
+                                                              AppColors.slate,
+                                                          fontSize: 11,
+                                                          fontWeight:
+                                                              FontWeight.w700,
+                                                        ),
+                                                      ),
+                                                    ],
                                                   ],
-                                                ],
+                                                ),
                                               ),
-                                            ),
-                                            if (selected)
-                                              const Icon(
-                                                Icons.check_circle_rounded,
-                                                color: AppColors.success,
-                                              )
-                                            else
-                                              const Icon(
-                                                Icons.chevron_right_rounded,
-                                                color: AppColors.slate,
-                                              ),
-                                          ],
+                                              if (selected)
+                                                const Icon(
+                                                  Icons.check_circle_rounded,
+                                                  color: AppColors.success,
+                                                )
+                                              else
+                                                const Icon(
+                                                  Icons.chevron_right_rounded,
+                                                  color: AppColors.slate,
+                                                ),
+                                            ],
+                                          ),
                                         ),
                                       ),
-                                    ),
-                                  );
-                                },
-                              ),
+                                    );
+                                  },
+                                ),
                               ),
                       ),
                     ],
@@ -3332,105 +3343,105 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
     _additionalItems.clear();
     _syncingControllers = true;
     try {
-    for (final item in extraItems) {
-      final row = _AdditionalItemRow(
-        itemCode: item.itemCode,
-        itemLabel: item.itemCode.isNotEmpty
-            ? '${item.itemName} - ${item.itemCode}'
-            : item.itemName,
-        qty: item.qty.toString(),
-        rate: _savedListRateText(item),
-        discount: item.discountAmount > 0
-            ? _formatRupiah(item.discountAmount)
-            : '0',
-        description: item.description,
-        warehouse: item.warehouse.isNotEmpty ? item.warehouse : null,
-        uom: item.uom,
-        uomOptions: item.uom.trim().isEmpty ? const [] : [item.uom.trim()],
-      );
-      _bindAdditionalRowListeners(row);
-      _additionalItems.add(row);
-    }
-    setState(() {
-      _customerId = order.customerId;
-      _ensureCustomerOption(order.customerId, order.customer);
-      _ensureOrderItemOptions(order);
-      _syncCustomerDisplay();
-      _selectedCurrency = order.currency.isNotEmpty
-          ? order.currency
-          : _selectedCurrency;
-      _selectedPriceList = order.sellingPriceList.isNotEmpty
-          ? order.sellingPriceList
-          : _selectedPriceList;
-      if (order.shippingAddressName.isNotEmpty) {
-        _selectedShippingAddressName = order.shippingAddressName;
+      for (final item in extraItems) {
+        final row = _AdditionalItemRow(
+          itemCode: item.itemCode,
+          itemLabel: item.itemCode.isNotEmpty
+              ? '${item.itemName} - ${item.itemCode}'
+              : item.itemName,
+          qty: item.qty.toString(),
+          rate: _savedListRateText(item),
+          discount: item.discountAmount > 0
+              ? _formatRupiah(item.discountAmount)
+              : '0',
+          description: item.description,
+          warehouse: item.warehouse.isNotEmpty ? item.warehouse : null,
+          uom: item.uom,
+          uomOptions: item.uom.trim().isEmpty ? const [] : [item.uom.trim()],
+        );
+        _bindAdditionalRowListeners(row);
+        _additionalItems.add(row);
       }
-      if (order.paymentTermsTemplate.isNotEmpty) {
-        _selectedPaymentTermsTemplate = order.paymentTermsTemplate;
-        if (!_paymentTermsOptions.contains(order.paymentTermsTemplate)) {
-          _paymentTermsOptions = [
-            ..._paymentTermsOptions,
-            order.paymentTermsTemplate,
-          ];
+      setState(() {
+        _customerId = order.customerId;
+        _ensureCustomerOption(order.customerId, order.customer);
+        _ensureOrderItemOptions(order);
+        _syncCustomerDisplay();
+        _selectedCurrency = order.currency.isNotEmpty
+            ? order.currency
+            : _selectedCurrency;
+        _selectedPriceList = order.sellingPriceList.isNotEmpty
+            ? order.sellingPriceList
+            : _selectedPriceList;
+        if (order.shippingAddressName.isNotEmpty) {
+          _selectedShippingAddressName = order.shippingAddressName;
         }
-      }
-      _priceListCurrency = order.priceListCurrency.isNotEmpty
-          ? order.priceListCurrency
-          : _priceListCurrency;
-      final orderCostCenter = order.costCenter.trim().isNotEmpty
-          ? order.costCenter.trim()
-          : firstItem?.costCenter.trim() ?? '';
-      if (orderCostCenter.isNotEmpty) {
-        _selectedCenter = orderCostCenter;
-      }
-      _notedCtrl.text = order.noted;
-      _poNoCtrl.text = order.poNo;
-      _discountCtrl.text = firstItem?.discountAmount != null
-          ? _formatRupiah(firstItem!.discountAmount)
-          : '0';
-      _descriptionCtrl.text = firstItem?.description ?? '';
-      if (!keepCurrentDates) {
-        _selectedDate = DateTime.tryParse(order.date) ?? _selectedDate;
-        final deliveryDate = order.deliveryDate.isNotEmpty
-            ? order.deliveryDate
-            : firstItem?.deliveryDate;
-        _selectedDeliveryDate =
-            DateTime.tryParse(deliveryDate ?? '') ?? _selectedDeliveryDate;
-      }
-      if (order.salesPerson.isNotEmpty &&
-          _salesPersonOptions.contains(order.salesPerson)) {
-        _selectedSalesPerson = order.salesPerson;
-      }
-      if (firstItem != null) {
-        _selectedItemCode = firstItem.itemCode.isNotEmpty
-            ? firstItem.itemCode
-            : firstItem.itemName;
-        _qtyCtrl.text = firstItem.qty.toString();
-        _primaryUom = firstItem.uom.trim();
-        _primaryUomOptions = firstItem.uom.trim().isEmpty
-            ? const []
-            : [firstItem.uom.trim()];
-        _rateCtrl.text = _savedListRateText(firstItem);
-        if (firstItem.warehouse.isNotEmpty) {
-          _selectedWarehouse = firstItem.warehouse;
-          final warehouse = _selectedWarehouseInfo(
-            _warehouseOptions(context.read<SalesOrderState>()),
-          );
-          if (warehouse?.company.isNotEmpty == true) {
-            _selectedCompany = warehouse!.company;
+        if (order.paymentTermsTemplate.isNotEmpty) {
+          _selectedPaymentTermsTemplate = order.paymentTermsTemplate;
+          if (!_paymentTermsOptions.contains(order.paymentTermsTemplate)) {
+            _paymentTermsOptions = [
+              ..._paymentTermsOptions,
+              order.paymentTermsTemplate,
+            ];
           }
         }
-        _initialItemText = firstItem.itemCode.isNotEmpty
-            ? '${firstItem.itemName} - ${firstItem.itemCode}'
-            : firstItem.itemName;
-        _itemTextController?.text = _initialItemText!;
-      } else {
-        _primaryUom = '';
-        _primaryUomOptions = const [];
-      }
-      _customerError = null;
-      _itemError = null;
-    });
+        _priceListCurrency = order.priceListCurrency.isNotEmpty
+            ? order.priceListCurrency
+            : _priceListCurrency;
+        final orderCostCenter = order.costCenter.trim().isNotEmpty
+            ? order.costCenter.trim()
+            : firstItem?.costCenter.trim() ?? '';
+        if (orderCostCenter.isNotEmpty) {
+          _selectedCenter = orderCostCenter;
+        }
+        _notedCtrl.text = order.noted;
+        _poNoCtrl.text = order.poNo;
+        _discountCtrl.text = firstItem?.discountAmount != null
+            ? _formatRupiah(firstItem!.discountAmount)
+            : '0';
+        _descriptionCtrl.text = firstItem?.description ?? '';
+        if (!keepCurrentDates) {
+          _selectedDate = DateTime.tryParse(order.date) ?? _selectedDate;
+          final deliveryDate = order.deliveryDate.isNotEmpty
+              ? order.deliveryDate
+              : firstItem?.deliveryDate;
+          _selectedDeliveryDate =
+              DateTime.tryParse(deliveryDate ?? '') ?? _selectedDeliveryDate;
+        }
+        if (order.salesPerson.isNotEmpty &&
+            _salesPersonOptions.contains(order.salesPerson)) {
+          _selectedSalesPerson = order.salesPerson;
+        }
+        if (firstItem != null) {
+          _selectedItemCode = firstItem.itemCode.isNotEmpty
+              ? firstItem.itemCode
+              : firstItem.itemName;
+          _qtyCtrl.text = firstItem.qty.toString();
+          _primaryUom = firstItem.uom.trim();
+          _primaryUomOptions = firstItem.uom.trim().isEmpty
+              ? const []
+              : [firstItem.uom.trim()];
+          _rateCtrl.text = _savedListRateText(firstItem);
+          if (firstItem.warehouse.isNotEmpty) {
+            _selectedWarehouse = firstItem.warehouse;
+            final warehouse = _selectedWarehouseInfo(
+              _warehouseOptions(context.read<SalesOrderState>()),
+            );
+            if (warehouse?.company.isNotEmpty == true) {
+              _selectedCompany = warehouse!.company;
+            }
+          }
+          _initialItemText = firstItem.itemCode.isNotEmpty
+              ? '${firstItem.itemName} - ${firstItem.itemCode}'
+              : firstItem.itemName;
+          _itemTextController?.text = _initialItemText!;
+        } else {
+          _primaryUom = '';
+          _primaryUomOptions = const [];
+        }
+        _customerError = null;
+        _itemError = null;
+      });
     } finally {
       _syncingControllers = false;
     }
@@ -3460,9 +3471,7 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
       decoration: BoxDecoration(
         color: AppColors.background,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: AppColors.primary.withValues(alpha: 0.18),
-        ),
+        border: Border.all(color: AppColors.primary.withValues(alpha: 0.18)),
       ),
       child: Column(
         children: [
@@ -3598,8 +3607,7 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             onEditingComplete: () =>
                 _formatMoneyController(row.discountController),
-            onTapOutside: (_) =>
-                _formatMoneyController(row.discountController),
+            onTapOutside: (_) => _formatMoneyController(row.discountController),
             decoration: const InputDecoration(
               labelText: 'Discount Amount',
               prefixIcon: Icon(Icons.discount_outlined),
@@ -4306,8 +4314,7 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
                         ),
                         options: _paymentTermsOptions
                             .map(
-                              (terms) =>
-                                  ErpItemOption(id: terms, label: terms),
+                              (terms) => ErpItemOption(id: terms, label: terms),
                             )
                             .toList(),
                         onSelected: (value) => setState(
@@ -4608,7 +4615,11 @@ class _CreateSalesOrderScreenState extends State<CreateSalesOrderScreen> {
                         formatCurrency: _formatRupiah,
                       ),
                       const SizedBox(height: 12),
-                      for (var index = 0; index < additionalItems.length; index++)
+                      for (
+                        var index = 0;
+                        index < additionalItems.length;
+                        index++
+                      )
                         KeyedSubtree(
                           key: ObjectKey(additionalItems[index]),
                           child: _buildAdditionalItemCard(
@@ -4886,7 +4897,9 @@ class _ItemSubtotalSummary extends StatelessWidget {
     final qtyNumber = qty == qty.roundToDouble()
         ? qty.toInt().toString()
         : qty.toStringAsFixed(2);
-    final qtyLabel = uom.trim().isEmpty ? qtyNumber : '$qtyNumber ${uom.trim()}';
+    final qtyLabel = uom.trim().isEmpty
+        ? qtyNumber
+        : '$qtyNumber ${uom.trim()}';
     final notes = <String>[
       'Harga asli Rp ${formatCurrency(rate)}',
       if (discount > 0) 'Diskon per item Rp ${formatCurrency(discount)}',
@@ -4963,6 +4976,10 @@ class _SubtotalLine extends StatelessWidget {
   }
 }
 
+String _idr(double value) {
+  return 'Rp ${NumberFormat.currency(locale: 'id_ID', symbol: '', decimalDigits: 0).format(value).trim()}';
+}
+
 class _CustomerInsightCard extends StatelessWidget {
   final CustomerSalesInsight insight;
   final double orderTotal;
@@ -5007,39 +5024,35 @@ class _CustomerInsightCard extends StatelessWidget {
               _InsightMetric(
                 label: 'Credit Limit',
                 value: insight.creditLimit > 0
-                    ? 'Rp ${insight.creditLimit.toStringAsFixed(0)}'
+                    ? _idr(insight.creditLimit)
                     : 'Tidak dibatasi',
               ),
               _InsightMetric(
                 label: 'Outstanding',
-                value: 'Rp ${insight.outstanding.toStringAsFixed(0)}',
+                value: _idr(insight.outstanding),
                 warning: overLimit,
               ),
               _InsightMetric(
                 label: 'Deposit',
-                value: 'Rp ${insight.depositBalance.toStringAsFixed(0)}',
+                value: _idr(insight.depositBalance),
               ),
               _InsightMetric(
                 label: 'Sisa Kredit',
                 value: insight.creditLimit > 0
-                    ? 'Rp ${insight.availableCredit.toStringAsFixed(0)}'
+                    ? _idr(insight.availableCredit)
                     : '-',
                 warning: insight.availableCredit < 0,
               ),
-              _InsightMetric(
-                label: 'Total Order',
-                value: 'Rp ${orderTotal.toStringAsFixed(0)}',
-              ),
+              _InsightMetric(label: 'Total Order', value: _idr(orderTotal)),
               _InsightMetric(
                 label: 'Projected Piutang',
-                value:
-                    'Rp ${insight.projectedOutstanding(orderTotal).toStringAsFixed(0)}',
+                value: _idr(insight.projectedOutstanding(orderTotal)),
                 warning: overLimit,
               ),
               _InsightMetric(
                 label: 'Sisa Setelah Order',
                 value: insight.creditLimit > 0
-                    ? 'Rp ${insight.projectedAvailableCredit(orderTotal).toStringAsFixed(0)}'
+                    ? _idr(insight.projectedAvailableCredit(orderTotal))
                     : '-',
                 warning: insight.projectedAvailableCredit(orderTotal) < 0,
               ),
@@ -5073,7 +5086,7 @@ class _CustomerInsightCard extends StatelessWidget {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'Deposit customer tersedia Rp ${insight.depositBalance.toStringAsFixed(0)} dari AR minus.',
+                      'Deposit customer tersedia ${_idr(insight.depositBalance)} dari AR minus.',
                       style: const TextStyle(
                         color: AppColors.primary,
                         fontWeight: FontWeight.w800,
@@ -5257,8 +5270,8 @@ class _CustomerHistorySheetState extends State<_CustomerHistorySheet>
               subtitle:
                   '${row.date} | ${row.status}'
                   '${row.itemsCount > 0 ? ' | Qty ${row.itemsCount}' : ''}'
-                  '${row.outstanding > 0 ? ' | Outstanding Rp ${row.outstanding.toStringAsFixed(0)}' : ''}'
-                  ' | Rp ${row.total.toStringAsFixed(0)}',
+                  '${row.outstanding > 0 ? ' | Outstanding ${_idr(row.outstanding)}' : ''}'
+                  ' | ${_idr(row.total)}',
               icon: Icons.receipt_long_rounded,
               onTap: () => _showDetail(row),
             ),
