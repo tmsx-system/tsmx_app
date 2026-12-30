@@ -24,6 +24,7 @@ class _SalesReportTabState extends State<SalesReportTab>
     'Summary': 'Sales Summary',
     'Item Group': 'Sales by Item Group & Item',
     'Customer & Item': 'Sales by Customer & Item',
+    'Sales Person': 'by Sales Person',
   };
 
   late final TabController _tabController;
