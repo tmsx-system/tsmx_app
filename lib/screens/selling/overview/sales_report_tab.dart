@@ -80,7 +80,7 @@ class _SalesReportTabState extends State<SalesReportTab>
                 tabs: [
                   const Tab(text: 'Ranking'),
                   if (_showCompanyReports)
-                    const Tab(text: 'Same Store Sales Growth'),
+                    const Tab(text: 'Store Growth'),
                 ],
               ),
             ),
