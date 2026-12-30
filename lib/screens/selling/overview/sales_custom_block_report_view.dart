@@ -199,7 +199,16 @@ class _SalesCustomBlockReportViewState extends State<SalesCustomBlockReportView>
         case _metaMethod:
           payload = await _doctypeMeta(frappe, args);
         default:
-          throw Exception('Pemanggilan $method belum didukung di aplikasi.');
+          // Custom API methods are allowed only when the block script names
+          // them, e.g. the Sales Summary block's own data method.
+          if (!_isAllowedApi(method)) {
+            throw Exception('Pemanggilan $method belum didukung di aplikasi.');
+          }
+          payload = await frappe.callMethod(
+            method,
+            args: args,
+            timeout: const Duration(seconds: 90),
+          );
       }
       ok = true;
     } catch (error) {
@@ -207,7 +216,7 @@ class _SalesCustomBlockReportViewState extends State<SalesCustomBlockReportView>
     }
     if (!mounted || version != _loadVersion) return;
     // Lookup and metadata failures are handled by the block itself.
-    if (!ok && method == _reportMethod) {
+    if (!ok && method != _listMethod && method != _metaMethod) {
       setState(() => _inlineError = payload.toString());
     }
     try {
@@ -268,8 +277,16 @@ class _SalesCustomBlockReportViewState extends State<SalesCustomBlockReportView>
 
   bool _isAllowedReport(String name) {
     if (name.isEmpty) return false;
-    return name == widget.blockName ||
-        ['"', "'", '`'].any((quote) => _script.contains('$quote$name$quote'));
+    return name == widget.blockName || _isNamedInScript(name);
+  }
+
+  bool _isAllowedApi(String method) {
+    return RegExp(r'^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$').hasMatch(method) &&
+        _isNamedInScript(method);
+  }
+
+  bool _isNamedInScript(String name) {
+    return ['"', "'", '`'].any((quote) => _script.contains('$quote$name$quote'));
   }
 
   Future<void> _saveDownload(Map<dynamic, dynamic> request) async {

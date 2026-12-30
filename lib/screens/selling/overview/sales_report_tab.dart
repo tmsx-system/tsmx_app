@@ -21,6 +21,7 @@ class _SalesReportTabState extends State<SalesReportTab>
     'Return': 'Sales Return',
     'Margin Channel': 'Sales & Gross Margin by Channel',
     'OTIF': 'On Time In Full (OTIF)',
+    'Summary': 'Sales Summary',
   };
 
   late final TabController _tabController;
