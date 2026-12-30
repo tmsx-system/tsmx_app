@@ -61,9 +61,17 @@ const _runtime = r'''
   }
 
   function pad(n) { return (n < 10 ? '0' : '') + n; }
-  function today() {
-    var d = new Date();
+  function ymd(d) {
     return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+  }
+  function today() { return ymd(new Date()); }
+  function monthStart() {
+    var d = new Date();
+    return ymd(new Date(d.getFullYear(), d.getMonth(), 1));
+  }
+  function monthEnd() {
+    var d = new Date();
+    return ymd(new Date(d.getFullYear(), d.getMonth() + 1, 0));
   }
   // Minimal frappe.model / frappe.meta so blocks can read field options.
   var metaCache = {};
@@ -87,7 +95,10 @@ const _runtime = r'''
     xcall: function (method, args) {
       return call({ method: method, args: args }).then(function (r) { return r.message; });
     },
-    datetime: { get_today: today, now_date: today, nowdate: today, str_to_user: strToUser },
+    datetime: {
+      get_today: today, now_date: today, nowdate: today, str_to_user: strToUser,
+      month_start: monthStart, month_end: monthEnd
+    },
     model: {
       with_doctype: function (doctype, callback) {
         loadMeta(doctype).then(function () { if (typeof callback === 'function') callback(); }, function () {});
@@ -152,6 +163,28 @@ const _runtime = r'''
   root.appendChild(base);
   root.appendChild(style);
   root.appendChild(body);
+
+  // Plain desk links such as /app/item/<code> open through the app too.
+  root.addEventListener('click', function (e) {
+    if (e.defaultPrevented || !e.target || !e.target.closest) return;
+    var link = e.target.closest('a[href]');
+    if (!link || link.hasAttribute('download')) return;
+    var url;
+    try { url = new URL(link.getAttribute('href'), document.baseURI); } catch (err) { return; }
+    if (url.origin !== new URL(document.baseURI).origin) return;
+    var parts = url.pathname.split('/').filter(Boolean);
+    if (parts.length < 2 || (parts[0] !== 'app' && parts[0] !== 'desk')) return;
+    e.preventDefault();
+    var options = {};
+    url.searchParams.forEach(function (value, key) { options[key] = value; });
+    post({
+      type: 'route',
+      route: parts.slice(1).map(function (part) {
+        try { return decodeURIComponent(part); } catch (err) { return part; }
+      }),
+      options: options
+    });
+  });
 
   window.__tmsxRoot = root;
   var script = document.createElement('script');

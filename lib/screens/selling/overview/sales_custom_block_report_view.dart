@@ -186,11 +186,16 @@ class _SalesCustomBlockReportViewState extends State<SalesCustomBlockReportView>
           if (!_isAllowedReport(reportName)) {
             throw Exception('Report "$reportName" belum didukung di aplikasi.');
           }
+          final ignorePrepared = '${args['ignore_prepared_report']}';
           payload = await frappe.callMethod(
             _reportMethod,
             args: {
               'report_name': reportName,
               'filters': args['filters'] ?? const <String, dynamic>{},
+              // Blocks that need live rows ask ERPNext to skip prepared
+              // report results.
+              if (ignorePrepared == '1' || ignorePrepared == 'true')
+                'ignore_prepared_report': 1,
             },
             timeout: const Duration(seconds: 90),
           );
