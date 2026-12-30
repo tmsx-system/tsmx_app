@@ -15,22 +15,26 @@ class SalesReportTab extends StatefulWidget {
 
 class _SalesReportTabState extends State<SalesReportTab>
     with SingleTickerProviderStateMixin {
+  /// Tab label mapped to the ERPNext Custom HTML Block it shows.
+  static const _companyReports = {
+    'Store Growth': 'Same Store Sales Growth',
+    'Return': 'Sales Return',
+  };
+
   late final TabController _tabController;
-  late final bool _showCompanyReports;
+  late final Map<String, String> _reports;
 
   @override
   void initState() {
     super.initState();
-    // Same Store Sales Growth covers the whole company and has no sales
-    // person filter, so scoped sales users only get Ranking.
-    _showCompanyReports = !context
+    // These reports cover the whole company and have no sales person
+    // filter, so scoped sales users only get Ranking.
+    final scoped = context
         .read<SalesOverviewState>()
         .mobileAccess
         .shouldScopeSalesData;
-    _tabController = TabController(
-      length: _showCompanyReports ? 2 : 1,
-      vsync: this,
-    );
+    _reports = scoped ? const {} : _companyReports;
+    _tabController = TabController(length: 1 + _reports.length, vsync: this);
   }
 
   @override
@@ -79,8 +83,7 @@ class _SalesReportTabState extends State<SalesReportTab>
                 ),
                 tabs: [
                   const Tab(text: 'Ranking'),
-                  if (_showCompanyReports)
-                    const Tab(text: 'Store Growth'),
+                  for (final label in _reports.keys) Tab(text: label),
                 ],
               ),
             ),
@@ -92,10 +95,8 @@ class _SalesReportTabState extends State<SalesReportTab>
               physics: const NeverScrollableScrollPhysics(),
               children: [
                 const SalesTopCustomersTab(),
-                if (_showCompanyReports)
-                  const SalesCustomBlockReportView(
-                    blockName: 'Same Store Sales Growth',
-                  ),
+                for (final blockName in _reports.values)
+                  SalesCustomBlockReportView(blockName: blockName),
               ],
             ),
           ),

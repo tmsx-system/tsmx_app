@@ -85,6 +85,28 @@ const _runtime = r'''
     }
   };
 
+  // WebView cannot save blob downloads, so hand them to the app.
+  var blobs = {};
+  var createObjectURL = URL.createObjectURL.bind(URL);
+  var revokeObjectURL = URL.revokeObjectURL.bind(URL);
+  URL.createObjectURL = function (obj) {
+    var url = createObjectURL(obj);
+    if (obj instanceof Blob) blobs[url] = obj;
+    return url;
+  };
+  URL.revokeObjectURL = function (url) { delete blobs[url]; revokeObjectURL(url); };
+  var anchorClick = HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click = function () {
+    var blob = blobs[this.href];
+    if (!blob || !this.hasAttribute('download')) return anchorClick.call(this);
+    var name = this.getAttribute('download') || 'report';
+    var reader = new FileReader();
+    reader.onload = function () {
+      post({ type: 'download', name: name, mime: blob.type, data: String(reader.result).split(',')[1] || '' });
+    };
+    reader.readAsDataURL(blob);
+  };
+
   window.addEventListener('error', function (e) {
     post({ type: 'error', message: String((e.error && e.error.message) || e.message || '').slice(0, 300) });
   });

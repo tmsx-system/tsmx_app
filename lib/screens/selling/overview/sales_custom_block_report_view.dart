@@ -1,21 +1,25 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../../services/frappe_service.dart';
+import '../../../services/native_file_service.dart';
 import '../../../state/selling/sales_overview_state.dart';
 import '../../../theme/app_colors.dart';
 import '../../../utils/erp_error_message.dart';
 import '../../../widgets/erp/erp_empty_state.dart';
 import 'custom_block_runtime.dart';
 
-/// Renders an ERPNext Custom HTML Block that reads the query report of the
-/// same name.
+/// Renders an ERPNext Custom HTML Block that reads query reports named in
+/// its script.
 class SalesCustomBlockReportView extends StatefulWidget {
   const SalesCustomBlockReportView({super.key, required this.blockName});
 
@@ -35,6 +39,7 @@ class _SalesCustomBlockReportViewState extends State<SalesCustomBlockReportView>
   String? _error;
   String? _inlineError;
   int _loadVersion = 0;
+  String _script = '';
 
   @override
   bool get wantKeepAlive => true;
@@ -71,6 +76,7 @@ class _SalesCustomBlockReportViewState extends State<SalesCustomBlockReportView>
         });
         return;
       }
+      _script = script;
       final baseUrl = frappe.baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
       final controller = await _createController(frappe, baseUrl, version);
       await controller.loadHtmlString(
@@ -142,6 +148,8 @@ class _SalesCustomBlockReportViewState extends State<SalesCustomBlockReportView>
             _runReport(controller, frappe, decoded, version);
           case 'route':
             _openRoute(baseUrl, decoded);
+          case 'download':
+            _saveDownload(decoded);
           case 'error':
             setState(
               () => _inlineError =
@@ -167,17 +175,20 @@ class _SalesCustomBlockReportViewState extends State<SalesCustomBlockReportView>
     var ok = false;
     Object? payload;
     setState(() => _inlineError = null);
+    final reportName = args['report_name']?.toString() ?? '';
     try {
-      if (request['method'] != _reportMethod ||
-          args['report_name'] != widget.blockName) {
+      if (request['method'] != _reportMethod) {
         throw Exception(
           'Pemanggilan ${request['method']} belum didukung di aplikasi.',
         );
       }
+      if (!_isAllowedReport(reportName)) {
+        throw Exception('Report "$reportName" belum didukung di aplikasi.');
+      }
       payload = await frappe.callMethod(
         _reportMethod,
         args: {
-          'report_name': widget.blockName,
+          'report_name': reportName,
           'filters': args['filters'] ?? const <String, dynamic>{},
         },
         timeout: const Duration(seconds: 90),
@@ -193,6 +204,46 @@ class _SalesCustomBlockReportViewState extends State<SalesCustomBlockReportView>
         'window.__tmsxResolve($id, $ok, ${jsonEncode(payload)});',
       );
     } catch (_) {}
+  }
+
+  bool _isAllowedReport(String name) {
+    if (name.isEmpty) return false;
+    return name == widget.blockName ||
+        ['"', "'", '`'].any((quote) => _script.contains('$quote$name$quote'));
+  }
+
+  Future<void> _saveDownload(Map<dynamic, dynamic> request) async {
+    try {
+      final name = (request['name']?.toString() ?? 'report.csv').replaceAll(
+        RegExp(r'[\\/:*?"<>|]'),
+        '_',
+      );
+      final mime = (request['mime']?.toString() ?? '').split(';').first.trim();
+      final mimeType = mime.isEmpty ? 'application/octet-stream' : mime;
+      final directory = await getTemporaryDirectory();
+      final file = File('${directory.path}/$name');
+      await file.writeAsBytes(
+        base64Decode(request['data']?.toString() ?? ''),
+        flush: true,
+      );
+      await NativeFileService.instance.saveFileToDownloads(
+        sourcePath: file.path,
+        fileName: name,
+        mimeType: mimeType,
+      );
+      if (!mounted) return;
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile(file.path, mimeType: mimeType)],
+          subject: name,
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(content: Text('File report gagal diexport.')),
+      );
+    }
   }
 
   Future<void> _openRoute(String baseUrl, Map<dynamic, dynamic> request) async {
