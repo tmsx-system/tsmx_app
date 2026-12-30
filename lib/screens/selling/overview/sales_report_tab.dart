@@ -23,6 +23,7 @@ class _SalesReportTabState extends State<SalesReportTab>
     'OTIF': 'On Time In Full (OTIF)',
     'Summary': 'Sales Summary',
     'Item Group': 'Sales by Item Group & Item',
+    'Customer & Item': 'Sales by Customer & Item',
   };
 
   late final TabController _tabController;
