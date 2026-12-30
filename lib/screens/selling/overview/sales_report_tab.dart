@@ -19,6 +19,7 @@ class _SalesReportTabState extends State<SalesReportTab>
   static const _companyReports = {
     'Store Growth': 'Same Store Sales Growth',
     'Return': 'Sales Return',
+    'Margin Channel': 'Sales & Gross Margin by Channel',
   };
 
   late final TabController _tabController;

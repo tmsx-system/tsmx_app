@@ -33,6 +33,9 @@ class SalesCustomBlockReportView extends StatefulWidget {
 class _SalesCustomBlockReportViewState extends State<SalesCustomBlockReportView>
     with AutomaticKeepAliveClientMixin {
   static const _reportMethod = 'frappe.desk.query_report.run';
+  static const _listMethod = 'frappe.client.get_list';
+  static const _metaMethod = 'frappe.desk.form.load.getdoctype';
+  static const _lookupDoctypes = {'Customer', 'Item Group', 'Sales Person'};
 
   WebViewController? _controller;
   bool _loading = true;
@@ -175,35 +178,92 @@ class _SalesCustomBlockReportViewState extends State<SalesCustomBlockReportView>
     var ok = false;
     Object? payload;
     setState(() => _inlineError = null);
+    final method = request['method']?.toString() ?? '';
     final reportName = args['report_name']?.toString() ?? '';
     try {
-      if (request['method'] != _reportMethod) {
-        throw Exception(
-          'Pemanggilan ${request['method']} belum didukung di aplikasi.',
-        );
+      switch (method) {
+        case _reportMethod:
+          if (!_isAllowedReport(reportName)) {
+            throw Exception('Report "$reportName" belum didukung di aplikasi.');
+          }
+          payload = await frappe.callMethod(
+            _reportMethod,
+            args: {
+              'report_name': reportName,
+              'filters': args['filters'] ?? const <String, dynamic>{},
+            },
+            timeout: const Duration(seconds: 90),
+          );
+        case _listMethod:
+          payload = await _lookupList(frappe, args);
+        case _metaMethod:
+          payload = await _doctypeMeta(frappe, args);
+        default:
+          throw Exception('Pemanggilan $method belum didukung di aplikasi.');
       }
-      if (!_isAllowedReport(reportName)) {
-        throw Exception('Report "$reportName" belum didukung di aplikasi.');
-      }
-      payload = await frappe.callMethod(
-        _reportMethod,
-        args: {
-          'report_name': reportName,
-          'filters': args['filters'] ?? const <String, dynamic>{},
-        },
-        timeout: const Duration(seconds: 90),
-      );
       ok = true;
     } catch (error) {
       payload = ErpErrorMessage.text(error);
     }
     if (!mounted || version != _loadVersion) return;
-    if (!ok) setState(() => _inlineError = payload.toString());
+    // Lookup and metadata failures are handled by the block itself.
+    if (!ok && method == _reportMethod) {
+      setState(() => _inlineError = payload.toString());
+    }
     try {
       await controller.runJavaScript(
         'window.__tmsxResolve($id, $ok, ${jsonEncode(payload)});',
       );
     } catch (_) {}
+  }
+
+  /// Read-only suggestions for the block's Customer, Item Group, and Sales
+  /// Person filter fields.
+  Future<List<Map<String, dynamic>>> _lookupList(
+    FrappeService frappe,
+    Map<String, dynamic> args,
+  ) {
+    final doctype = args['doctype']?.toString() ?? '';
+    if (!_lookupDoctypes.contains(doctype)) {
+      throw Exception('Daftar $doctype belum didukung di aplikasi.');
+    }
+    final fields = args['fields'];
+    final limit = int.tryParse('${args['limit_page_length']}') ?? 20;
+    return frappe.fetchResource(
+      doctype,
+      fields: fields is List
+          ? fields.map((field) => field.toString()).toList()
+          : const ['name'],
+      limit: limit.clamp(1, 50),
+      orderBy: args['order_by']?.toString(),
+      filters: _filterRows(args['filters']),
+      orFilters: _filterRows(args['or_filters']),
+    );
+  }
+
+  List<List<dynamic>>? _filterRows(Object? raw) {
+    if (raw is! List) return null;
+    return [
+      for (final row in raw)
+        if (row is List) List<dynamic>.from(row),
+    ];
+  }
+
+  /// Field options for the block's Customer Type filter.
+  Future<Map<String, dynamic>> _doctypeMeta(
+    FrappeService frappe,
+    Map<String, dynamic> args,
+  ) async {
+    final doctype = args['doctype']?.toString() ?? '';
+    if (doctype != 'Customer') {
+      throw Exception('Meta $doctype belum didukung di aplikasi.');
+    }
+    final message = await frappe.getMethod(
+      _metaMethod,
+      query: {'doctype': doctype, 'with_parent': '1'},
+    );
+    if (message is Map) return Map<String, dynamic>.from(message);
+    throw Exception('Meta $doctype tidak tersedia.');
   }
 
   bool _isAllowedReport(String name) {

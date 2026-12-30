@@ -65,6 +65,18 @@ const _runtime = r'''
     var d = new Date();
     return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
   }
+  // Minimal frappe.model / frappe.meta so blocks can read field options.
+  var metaCache = {};
+  var metaDocs = {};
+  function loadMeta(doctype) {
+    if (!metaCache[doctype]) {
+      metaCache[doctype] = call({ method: 'frappe.desk.form.load.getdoctype', args: { doctype: doctype, with_parent: 1 } })
+        .then(function (r) { metaDocs[doctype] = (r && r.docs) || []; return metaDocs[doctype]; },
+          function (err) { delete metaCache[doctype]; throw err; });
+    }
+    return metaCache[doctype];
+  }
+
   function strToUser(value) {
     var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value || ''));
     return m ? m[3] + '-' + m[2] + '-' + m[1] : String(value || '');
@@ -76,6 +88,24 @@ const _runtime = r'''
       return call({ method: method, args: args }).then(function (r) { return r.message; });
     },
     datetime: { get_today: today, now_date: today, nowdate: today, str_to_user: strToUser },
+    model: {
+      with_doctype: function (doctype, callback) {
+        loadMeta(doctype).then(function () { if (typeof callback === 'function') callback(); }, function () {});
+      }
+    },
+    meta: {
+      get_docfield: function (doctype, fieldname) {
+        var docs = metaDocs[doctype];
+        if (!docs) return null;
+        for (var i = 0; i < docs.length; i++) {
+          if (docs[i].doctype !== doctype || !Array.isArray(docs[i].fields)) continue;
+          for (var j = 0; j < docs[i].fields.length; j++) {
+            if (docs[i].fields[j].fieldname === fieldname) return docs[i].fields[j];
+          }
+        }
+        return null;
+      }
+    },
     route_options: null,
     set_route: function () {
       var route = Array.isArray(arguments[0]) ? arguments[0] : Array.prototype.slice.call(arguments);
