@@ -543,6 +543,7 @@ class FrappeService {
   Future<dynamic> callMethod(
     String method, {
     Map<String, dynamic>? args,
+    Duration? timeout,
   }) async {
     await ensureLoggedIn();
 
@@ -552,6 +553,7 @@ class FrappeService {
         uri,
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode(args ?? {}),
+        timeout: timeout,
       ),
       uri: uri,
     );
@@ -815,7 +817,9 @@ class FrappeService {
     Uri uri, {
     Map<String, String>? headers,
     Object? body,
+    Duration? timeout,
   }) async {
+    final responseTimeout = timeout ?? _requestTimeout;
     final httpClient = HttpClient();
     httpClient.connectionTimeout = _requestTimeout;
     try {
@@ -851,11 +855,11 @@ class FrappeService {
         sentRequestHeaders[name] = values.join(',');
       });
 
-      final response = await request.close().timeout(_requestTimeout);
+      final response = await request.close().timeout(responseTimeout);
       final responseBody = await response
           .transform(utf8.decoder)
           .join()
-          .timeout(_requestTimeout);
+          .timeout(responseTimeout);
       _updateCookiesFromHeaders(response.headers);
       final responseHeaders = <String, String>{};
       response.headers.forEach((name, values) {

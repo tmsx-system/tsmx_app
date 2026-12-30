@@ -1,0 +1,322 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:webview_flutter/webview_flutter.dart';
+
+import '../../../services/frappe_service.dart';
+import '../../../state/selling/sales_overview_state.dart';
+import '../../../theme/app_colors.dart';
+import '../../../utils/erp_error_message.dart';
+import '../../../widgets/erp/erp_empty_state.dart';
+import 'custom_block_runtime.dart';
+
+/// Renders an ERPNext Custom HTML Block that reads the query report of the
+/// same name.
+class SalesCustomBlockReportView extends StatefulWidget {
+  const SalesCustomBlockReportView({super.key, required this.blockName});
+
+  final String blockName;
+
+  @override
+  State<SalesCustomBlockReportView> createState() =>
+      _SalesCustomBlockReportViewState();
+}
+
+class _SalesCustomBlockReportViewState extends State<SalesCustomBlockReportView>
+    with AutomaticKeepAliveClientMixin {
+  static const _reportMethod = 'frappe.desk.query_report.run';
+
+  WebViewController? _controller;
+  bool _loading = true;
+  String? _error;
+  String? _inlineError;
+  int _loadVersion = 0;
+
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _load();
+    });
+  }
+
+  Future<void> _load() async {
+    final version = ++_loadVersion;
+    final frappe = context.read<SalesOverviewState>().frappeService;
+    setState(() {
+      _loading = true;
+      _error = null;
+      _inlineError = null;
+      _controller = null;
+    });
+    try {
+      final block = await frappe.fetchDocument(
+        'Custom HTML Block',
+        widget.blockName,
+      );
+      final html = block['html']?.toString() ?? '';
+      final script = block['script']?.toString() ?? '';
+      if (!mounted || version != _loadVersion) return;
+      if (html.trim().isEmpty && script.trim().isEmpty) {
+        setState(() {
+          _error = 'Custom HTML Block ${widget.blockName} belum memiliki isi.';
+          _loading = false;
+        });
+        return;
+      }
+      final baseUrl = frappe.baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+      final controller = await _createController(frappe, baseUrl, version);
+      await controller.loadHtmlString(
+        buildCustomBlockDocument(
+          html: html,
+          style: block['style']?.toString() ?? '',
+          script: script,
+        ),
+        baseUrl: '$baseUrl/',
+      );
+      if (!mounted || version != _loadVersion) return;
+      setState(() {
+        _controller = controller;
+        _loading = false;
+      });
+    } catch (error) {
+      if (!mounted || version != _loadVersion) return;
+      setState(() {
+        _error = _describe(error);
+        _loading = false;
+      });
+    }
+  }
+
+  String _describe(Object error) {
+    final info = ErpErrorMessage.parse(error);
+    final name = widget.blockName;
+    return switch (info.kind) {
+      ErpErrorKind.notFound =>
+        'Custom HTML Block "$name" belum tersedia di site ERPNext ini.',
+      ErpErrorKind.permission || ErpErrorKind.session =>
+        'Role ini belum bisa membaca Custom HTML Block "$name". '
+            'Beri izin Read pada DocType Custom HTML Block, lalu coba lagi.',
+      _ => info.message,
+    };
+  }
+
+  Future<WebViewController> _createController(
+    FrappeService frappe,
+    String baseUrl,
+    int version,
+  ) async {
+    final controller = WebViewController();
+    await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
+    await controller.setBackgroundColor(AppColors.background);
+    await controller.setNavigationDelegate(
+      NavigationDelegate(
+        onNavigationRequest: (request) {
+          final url = request.url;
+          final isHost =
+              url == '$baseUrl/' ||
+              url == baseUrl ||
+              url.startsWith('about:') ||
+              url.startsWith('data:');
+          return isHost
+              ? NavigationDecision.navigate
+              : NavigationDecision.prevent;
+        },
+      ),
+    );
+    await controller.addJavaScriptChannel(
+      'TmsxBridge',
+      onMessageReceived: (message) {
+        if (!mounted || version != _loadVersion) return;
+        final decoded = jsonDecode(message.message);
+        if (decoded is! Map) return;
+        switch (decoded['type']) {
+          case 'call':
+            _runReport(controller, frappe, decoded, version);
+          case 'route':
+            _openRoute(baseUrl, decoded);
+          case 'error':
+            setState(
+              () => _inlineError =
+                  'Report gagal ditampilkan: ${decoded['message']}',
+            );
+        }
+      },
+    );
+    return controller;
+  }
+
+  Future<void> _runReport(
+    WebViewController controller,
+    FrappeService frappe,
+    Map<dynamic, dynamic> request,
+    int version,
+  ) async {
+    final id = request['id'];
+    if (id is! int) return;
+    final args = request['args'] is Map
+        ? Map<String, dynamic>.from(request['args'] as Map)
+        : <String, dynamic>{};
+    var ok = false;
+    Object? payload;
+    setState(() => _inlineError = null);
+    try {
+      if (request['method'] != _reportMethod ||
+          args['report_name'] != widget.blockName) {
+        throw Exception(
+          'Pemanggilan ${request['method']} belum didukung di aplikasi.',
+        );
+      }
+      payload = await frappe.callMethod(
+        _reportMethod,
+        args: {
+          'report_name': widget.blockName,
+          'filters': args['filters'] ?? const <String, dynamic>{},
+        },
+        timeout: const Duration(seconds: 90),
+      );
+      ok = true;
+    } catch (error) {
+      payload = ErpErrorMessage.text(error);
+    }
+    if (!mounted || version != _loadVersion) return;
+    if (!ok) setState(() => _inlineError = payload.toString());
+    try {
+      await controller.runJavaScript(
+        'window.__tmsxResolve($id, $ok, ${jsonEncode(payload)});',
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _openRoute(String baseUrl, Map<dynamic, dynamic> request) async {
+    final raw = request['route'];
+    if (raw is! List || raw.isEmpty) return;
+    var route = raw.map((part) => part.toString()).toList();
+    if (route.first == 'Form' && route.length >= 3) {
+      route = [route[1].toLowerCase().replaceAll(' ', '-'), route[2]];
+    }
+    final options = request['options'];
+    final query = <String, String>{
+      if (options is Map)
+        for (final entry in options.entries)
+          if (entry.value != null) '${entry.key}': '${entry.value}',
+    };
+    final base = Uri.parse(baseUrl);
+    final uri = base.replace(
+      pathSegments: ['app', ...route],
+      queryParameters: query.isEmpty ? null : query,
+    );
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Buka di ERPNext?'),
+        content: Text('${route.last} akan dibuka di browser.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Buka'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    var opened = false;
+    try {
+      opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {}
+    if (!opened && mounted) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(content: Text('Link ERPNext tidak bisa dibuka.')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    if (_loading) {
+      return const Center(
+        child: CircularProgressIndicator(color: AppColors.primary),
+      );
+    }
+    final controller = _controller;
+    if (_error != null || controller == null) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 24, 16, 24),
+        children: [
+          ErpEmptyState(
+            title: '${widget.blockName} tidak tampil',
+            message: _error ?? 'Report belum bisa dimuat.',
+            icon: Icons.assessment_outlined,
+            action: FilledButton.icon(
+              onPressed: _load,
+              icon: const Icon(Icons.refresh_rounded),
+              label: const Text('Coba lagi'),
+            ),
+          ),
+        ],
+      );
+    }
+    return Column(
+      children: [
+        if (_inlineError != null)
+          Container(
+            margin: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+            padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
+            decoration: BoxDecoration(
+              color: AppColors.danger.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.error_outline_rounded,
+                  color: AppColors.danger,
+                  size: 20,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _inlineError!,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: AppColors.danger,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Tutup',
+                  onPressed: () => setState(() => _inlineError = null),
+                  icon: const Icon(Icons.close_rounded, size: 18),
+                ),
+              ],
+            ),
+          ),
+        Expanded(
+          child: WebViewWidget(
+            key: ObjectKey(controller),
+            controller: controller,
+            gestureRecognizers: {
+              Factory<OneSequenceGestureRecognizer>(EagerGestureRecognizer.new),
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}

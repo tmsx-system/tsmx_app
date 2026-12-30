@@ -12,7 +12,7 @@ import '../tabs/selling_tab.dart';
 import 'sales_order/create_sales_order_screen.dart';
 import 'customer/customer_request_tab.dart';
 import 'overview/sales_overview_tab.dart';
-import 'overview/sales_top_customers_tab.dart';
+import 'overview/sales_report_tab.dart';
 import 'tukar_guling/tukar_guling_tab.dart';
 import '../spg/spg_main_screen.dart';
 
@@ -131,11 +131,11 @@ class _SalesMainScreenState extends State<SalesMainScreen> {
         _SalesMenuEntry(
           key: 'top_customers',
           destination: const NavigationDestination(
-            icon: Icon(Icons.leaderboard_outlined),
-            selectedIcon: Icon(Icons.leaderboard_rounded),
-            label: 'Ranking',
+            icon: Icon(Icons.assessment_outlined),
+            selectedIcon: Icon(Icons.assessment_rounded),
+            label: 'Report',
           ),
-          builder: (_) => const SalesTopCustomersTab(),
+          builder: (_) => const SalesReportTab(),
         ),
       );
     }

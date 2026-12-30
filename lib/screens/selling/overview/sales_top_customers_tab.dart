@@ -28,7 +28,11 @@ class SalesTopCustomersTab extends StatefulWidget {
   State<SalesTopCustomersTab> createState() => _SalesTopCustomersTabState();
 }
 
-class _SalesTopCustomersTabState extends State<SalesTopCustomersTab> {
+class _SalesTopCustomersTabState extends State<SalesTopCustomersTab>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
   DateTime _fromDate = DateTime(DateTime.now().year, DateTime.now().month, 1);
   DateTime _toDate = DateTime(
     DateTime.now().year,
@@ -354,6 +358,7 @@ class _SalesTopCustomersTabState extends State<SalesTopCustomersTab> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final state = context.watch<SalesOverviewState>();
     final lockSalesPerson = state.mobileAccess.shouldScopeSalesData;
     return RefreshIndicator(
