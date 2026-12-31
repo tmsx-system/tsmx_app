@@ -119,8 +119,17 @@ const _runtime = r'''
     },
     route_options: null,
     set_route: function () {
-      var route = Array.isArray(arguments[0]) ? arguments[0] : Array.prototype.slice.call(arguments);
+      var route = Array.isArray(arguments[0]) ? arguments[0].slice() : Array.prototype.slice.call(arguments);
       var options = window.frappe.route_options || {};
+      // Frappe also accepts filters as a trailing object argument.
+      var last = route[route.length - 1];
+      if (last && typeof last === 'object') {
+        route.pop();
+        options = Object.assign({}, options);
+        Object.keys(last).forEach(function (key) {
+          if (last[key] !== '' && last[key] != null) options[key] = last[key];
+        });
+      }
       window.frappe.route_options = null;
       post({ type: 'route', route: route.map(String), options: options });
     }

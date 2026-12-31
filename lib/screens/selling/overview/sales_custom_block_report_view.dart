@@ -191,7 +191,7 @@ class _SalesCustomBlockReportViewState extends State<SalesCustomBlockReportView>
             _reportMethod,
             args: {
               'report_name': reportName,
-              'filters': args['filters'] ?? const <String, dynamic>{},
+              'filters': _reportFilters(reportName, args['filters']),
               // Blocks that need live rows ask ERPNext to skip prepared
               // report results.
               if (ignorePrepared == '1' || ignorePrepared == 'true')
@@ -229,6 +229,19 @@ class _SalesCustomBlockReportViewState extends State<SalesCustomBlockReportView>
         'window.__tmsxResolve($id, $ok, ${jsonEncode(payload)});',
       );
     } catch (_) {}
+  }
+
+  Object _reportFilters(String reportName, Object? raw) {
+    final filters = raw ?? const <String, dynamic>{};
+    // This report rejects a blank item_code with "Item Code not found".
+    if (reportName != 'Sales Detail & Gross Margin') return filters;
+    final decoded = filters is String ? jsonDecode(filters) : filters;
+    if (decoded is! Map) return filters;
+    return {
+      for (final entry in decoded.entries)
+        if (entry.value != null && '${entry.value}'.trim().isNotEmpty)
+          '${entry.key}': entry.value,
+    };
   }
 
   /// Read-only suggestions for the block's Customer, Item Group, and Sales
