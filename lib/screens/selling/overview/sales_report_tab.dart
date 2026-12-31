@@ -26,6 +26,7 @@ class _SalesReportTabState extends State<SalesReportTab>
     'Customer & Item': 'Sales by Customer & Item',
     'Sales Person': 'by Sales Person',
     'Warehouse': 'by Warehouse',
+    'Gross Margin': 'Gross Margin Analysis',
   };
 
   late final TabController _tabController;
