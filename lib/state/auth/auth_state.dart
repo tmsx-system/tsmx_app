@@ -27,6 +27,7 @@ class AuthState extends AppStateProxyNotifier {
   MobileAccess get mobileAccess => appState.mobileAccess;
   bool hubFeatureEnabled(String featureKey) =>
       appState.hubFeatureEnabled(featureKey);
+  String get hubFeatureSignature => appState.hubFeatureSignature;
   bool get canUseSales => appState.canUseSales;
   bool get canUseSpg => appState.canUseSpg;
   bool get canUsePurchase => appState.canUsePurchase;

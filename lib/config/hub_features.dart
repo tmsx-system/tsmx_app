@@ -47,6 +47,32 @@ class HubFeature {
   static const generalLedger = 'general_ledger';
   static const journalEntry = 'journal_entry';
   static const todo = 'todo';
+  static const salesReportRanking = 'sales_report_ranking';
+  static const salesReportStoreGrowth = 'sales_report_store_growth';
+  static const salesReportReturn = 'sales_report_return';
+  static const salesReportMarginChannel = 'sales_report_margin_channel';
+  static const salesReportOtif = 'sales_report_otif';
+  static const salesReportSummary = 'sales_report_summary';
+  static const salesReportItemGroup = 'sales_report_item_group';
+  static const salesReportCustomerItem = 'sales_report_customer_item';
+  static const salesReportSalesPerson = 'sales_report_sales_person';
+  static const salesReportWarehouse = 'sales_report_warehouse';
+  static const salesReportGrossMargin = 'sales_report_gross_margin';
+
+  /// Sales Report tab label mapped to its feature key, in tab order.
+  static const salesReportTabs = <String, String>{
+    'Ranking': salesReportRanking,
+    'Store Growth': salesReportStoreGrowth,
+    'Return': salesReportReturn,
+    'Margin Channel': salesReportMarginChannel,
+    'OTIF': salesReportOtif,
+    'Summary': salesReportSummary,
+    'Item Group': salesReportItemGroup,
+    'Customer & Item': salesReportCustomerItem,
+    'Sales Person': salesReportSalesPerson,
+    'Warehouse': salesReportWarehouse,
+    'Gross Margin': salesReportGrossMargin,
+  };
 
   static const byModule = <String, Set<String>>{
     MobileModule.sales: {
@@ -58,6 +84,17 @@ class HubFeature {
       promoRequest,
       tukarGuling,
       customer,
+      salesReportRanking,
+      salesReportStoreGrowth,
+      salesReportReturn,
+      salesReportMarginChannel,
+      salesReportOtif,
+      salesReportSummary,
+      salesReportItemGroup,
+      salesReportCustomerItem,
+      salesReportSalesPerson,
+      salesReportWarehouse,
+      salesReportGrossMargin,
     },
     MobileModule.spg: {
       spgVisit,

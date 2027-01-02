@@ -80,6 +80,8 @@ class _SalesMainScreenState extends State<SalesMainScreen> {
     final orderIndex = entries.indexWhere((entry) => entry.key == 'order');
 
     return RoleMainScreen(
+      // Rebuild the cached menu when the site's feature list changes.
+      key: ValueKey(context.read<AuthState>().hubFeatureSignature),
       title: permissions.canReadSalesOrder ? 'Sales' : 'Collection',
       fallbackUsername: 'Salesman',
       onInitialize: (context) async {
@@ -126,7 +128,7 @@ class _SalesMainScreenState extends State<SalesMainScreen> {
         ),
       );
     }
-    if (sellingSegments.isNotEmpty) {
+    if (sellingSegments.isNotEmpty && _hasReportTab(permissions)) {
       entries.add(
         _SalesMenuEntry(
           key: 'top_customers',
@@ -190,6 +192,17 @@ class _SalesMainScreenState extends State<SalesMainScreen> {
       );
     }
     return entries;
+  }
+
+  /// The Report menu shows while at least one of its tabs is enabled.
+  bool _hasReportTab(_SalesDoctypePermissions permissions) {
+    final auth = context.read<AuthState>();
+    // Company-wide report tabs stay hidden for scoped sales users.
+    final scoped = auth.mobileAccess.shouldScopeSalesData;
+    return HubFeature.salesReportTabs.entries.any(
+      (tab) =>
+          (tab.key == 'Ranking' || !scoped) && auth.hubFeatureEnabled(tab.value),
+    );
   }
 
   Future<_SalesDoctypePermissions> _loadPermissions() async {

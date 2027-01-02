@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../../config/hub_features.dart';
+import '../../../state/auth/auth_state.dart';
 import '../../../state/selling/sales_overview_state.dart';
 import '../../../theme/app_colors.dart';
 import 'sales_custom_block_report_view.dart';
@@ -30,6 +32,7 @@ class _SalesReportTabState extends State<SalesReportTab>
   };
 
   late final TabController _tabController;
+  late final List<String> _tabs;
   late final Map<String, String> _reports;
 
   @override
@@ -41,8 +44,18 @@ class _SalesReportTabState extends State<SalesReportTab>
         .read<SalesOverviewState>()
         .mobileAccess
         .shouldScopeSalesData;
-    _reports = scoped ? const {} : _companyReports;
-    _tabController = TabController(length: 1 + _reports.length, vsync: this);
+    final auth = context.read<AuthState>();
+    _tabs = [
+      for (final label in HubFeature.salesReportTabs.keys)
+        if ((label == 'Ranking' || !scoped) &&
+            auth.hubFeatureEnabled(HubFeature.salesReportTabs[label]!))
+          label,
+    ];
+    _reports = {
+      for (final label in _tabs)
+        if (_companyReports.containsKey(label)) label: _companyReports[label]!,
+    };
+    _tabController = TabController(length: _tabs.length, vsync: this);
   }
 
   @override
@@ -53,6 +66,24 @@ class _SalesReportTabState extends State<SalesReportTab>
 
   @override
   Widget build(BuildContext context) {
+    if (_tabs.isEmpty) {
+      return const ColoredBox(
+        color: AppColors.background,
+        child: Center(
+          child: Padding(
+            padding: EdgeInsets.all(24),
+            child: Text(
+              'Tidak ada report yang aktif untuk site ini.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: AppColors.slate,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     return ColoredBox(
       color: AppColors.background,
       child: Column(
@@ -89,10 +120,7 @@ class _SalesReportTabState extends State<SalesReportTab>
                   color: AppColors.primary,
                   borderRadius: BorderRadius.circular(18),
                 ),
-                tabs: [
-                  const Tab(text: 'Ranking'),
-                  for (final label in _reports.keys) Tab(text: label),
-                ],
+                tabs: [for (final label in _tabs) Tab(text: label)],
               ),
             ),
           ),
@@ -102,9 +130,11 @@ class _SalesReportTabState extends State<SalesReportTab>
               // Horizontal swipes belong to tables inside the embedded report.
               physics: const NeverScrollableScrollPhysics(),
               children: [
-                const SalesTopCustomersTab(),
-                for (final blockName in _reports.values)
-                  SalesCustomBlockReportView(blockName: blockName),
+                for (final label in _tabs)
+                  if (label == 'Ranking')
+                    const SalesTopCustomersTab()
+                  else
+                    SalesCustomBlockReportView(blockName: _reports[label]!),
               ],
             ),
           ),
