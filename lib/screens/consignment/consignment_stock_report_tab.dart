@@ -1460,29 +1460,35 @@ class _ConsignmentCustomerCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                      // The item name leads the card; the warehouse sits
+                      // underneath as the secondary line.
+                      if (itemName.isNotEmpty) ...[
+                        Text(
+                          itemName,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: AppColors.navy,
+                            fontWeight: FontWeight.w900,
+                            fontSize: 18,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                      ],
                       Text(
-                                    group.name,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: AppColors.navy,
-                          fontWeight: FontWeight.w900,
-                                      fontSize: 16,
+                        group.name,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: itemName.isEmpty
+                              ? AppColors.navy
+                              : AppColors.slate,
+                          fontWeight: itemName.isEmpty
+                              ? FontWeight.w900
+                              : FontWeight.w700,
+                          fontSize: itemName.isEmpty ? 16 : 13,
                         ),
                       ),
-                                  if (itemName.isNotEmpty) ...[
-                                    const SizedBox(height: 2),
-                      Text(
-                                      itemName,
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: AppColors.slate,
-                                        fontWeight: FontWeight.w700,
-                                        fontSize: 12.5,
-                        ),
-                      ),
-                    ],
                                 ],
                               ),
                             ),
