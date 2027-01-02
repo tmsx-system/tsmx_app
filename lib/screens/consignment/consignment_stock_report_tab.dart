@@ -494,21 +494,38 @@ class _ConsignmentStockReportTabState extends State<ConsignmentStockReportTab>
           if (_groups.isNotEmpty) ...[
             const SizedBox(height: 16),
             _ResultsHeader(
-              count: _groups.length,
+              count: _customerGroups.length,
               warehouse: warehouseValue ?? '-',
               rangeLabel:
                   '${dateFmt.format(_fromDate)} – ${dateFmt.format(_toDate)}',
             ),
             const SizedBox(height: 12),
-            for (final group in _groups)
-              _ConsignmentCustomerCard(
-                group: group,
-                onOpenEntry: (entry) => _showEntrySheet(group, entry),
+            for (final customer in _customerGroups)
+              _ConsignmentCustomerGroupCard(
+                key: ValueKey(
+                  '${_parentWarehouse ?? ''}|'
+                  '${DateRangePresets.toFrappeDate(_fromDate)}|'
+                  '${DateRangePresets.toFrappeDate(_toDate)}|${customer.name}',
+                ),
+                customer: customer,
+                onOpenEntry: (group, entry) => _showEntrySheet(group, entry),
               ),
           ],
         ],
       ),
     );
+  }
+
+  /// Item cards gathered under their customer / warehouse, in report order.
+  List<_ConsignmentCustomerGroup> get _customerGroups {
+    final byName = <String, _ConsignmentCustomerGroup>{};
+    for (final group in _groups) {
+      byName
+          .putIfAbsent(group.name, () => _ConsignmentCustomerGroup(group.name))
+          .items
+          .add(group);
+    }
+    return byName.values.toList(growable: false);
   }
 
   void _showEntrySheet(_ConsignmentGroup group, _ConsignmentEntry entry) {
@@ -522,10 +539,11 @@ class _ConsignmentStockReportTabState extends State<ConsignmentStockReportTab>
         borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
       ),
       builder: (_) => _EntryDetailSheet(
-        title: group.name,
+        title: group.itemName.isEmpty ? group.name : group.itemName,
         subtitle: isSummary
-            ? 'Ringkasan terakhir'
+            ? '${group.name} · Ringkasan terakhir'
             : [
+                group.name,
                 if (entry.eventLabel.isNotEmpty) entry.eventLabel,
                 _formatReportDate(entry.eventDate),
               ].join(' · '),
@@ -1402,21 +1420,37 @@ class _ConsignmentGroup {
       summary.balance ?? (history.isEmpty ? null : history.last.balance);
 }
 
-class _ConsignmentCustomerCard extends StatelessWidget {
-  final _ConsignmentGroup group;
-  final ValueChanged<_ConsignmentEntry> onOpenEntry;
+class _ConsignmentCustomerGroup {
+  final String name;
+  final List<_ConsignmentGroup> items = [];
 
-  const _ConsignmentCustomerCard({
-    required this.group,
+  _ConsignmentCustomerGroup(this.name);
+}
+
+/// One customer / warehouse with its item cards inside.
+class _ConsignmentCustomerGroupCard extends StatefulWidget {
+  final _ConsignmentCustomerGroup customer;
+  final void Function(_ConsignmentGroup group, _ConsignmentEntry entry)
+  onOpenEntry;
+
+  const _ConsignmentCustomerGroupCard({
+    super.key,
+    required this.customer,
     required this.onOpenEntry,
   });
 
   @override
-  Widget build(BuildContext context) {
-    final uom = group.uom;
-    final unitLabel = uom.toLowerCase();
-    final itemName = group.itemName;
+  State<_ConsignmentCustomerGroupCard> createState() =>
+      _ConsignmentCustomerGroupCardState();
+}
 
+class _ConsignmentCustomerGroupCardState
+    extends State<_ConsignmentCustomerGroupCard> {
+  bool _expanded = true;
+
+  @override
+  Widget build(BuildContext context) {
+    final items = widget.customer.items;
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
       decoration: BoxDecoration(
@@ -1432,174 +1466,272 @@ class _ConsignmentCustomerCard extends StatelessWidget {
         ],
       ),
       clipBehavior: Clip.antiAlias,
-      child: IntrinsicHeight(
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Container(width: 5, color: AppColors.primary),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(14, 12, 12, 14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    InkWell(
-                      borderRadius: BorderRadius.circular(10),
-                      onTap: () => onOpenEntry(group.summary),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 4),
-                        child: Row(
-                          children: [
-                            const Icon(
-                              Icons.location_on_rounded,
-                              size: 22,
-                color: AppColors.primary,
-                ),
-                            const SizedBox(width: 8),
-            Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                      // The item name leads the card; the warehouse sits
-                      // underneath as the secondary line.
-                      if (itemName.isNotEmpty) ...[
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            onTap: () => setState(() => _expanded = !_expanded),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 14, 12, 14),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.location_on_outlined,
+                    size: 24,
+                    color: AppColors.primary,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
                         Text(
-                          itemName,
+                          widget.customer.name,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                             color: AppColors.navy,
                             fontWeight: FontWeight.w900,
-                            fontSize: 18,
+                            fontSize: 17,
                           ),
                         ),
                         const SizedBox(height: 2),
-                      ],
-                      Text(
-                        group.name,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: itemName.isEmpty
-                              ? AppColors.navy
-                              : AppColors.slate,
-                          fontWeight: itemName.isEmpty
-                              ? FontWeight.w900
-                              : FontWeight.w700,
-                          fontSize: itemName.isEmpty ? 16 : 13,
-                        ),
-                      ),
-                                ],
-                              ),
-                            ),
-                            const Icon(
-                              Icons.chevron_right_rounded,
-                              color: AppColors.slate,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
-                            Expanded(
-                          child: _SummaryMetric(
-                            icon: Icons.move_to_inbox_outlined,
-                            label: 'Total Stok Masuk',
-                            value: _formatQty(group.totalIn),
-                            unit: uom,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: _SummaryMetric(
-                            icon: Icons.shopping_cart_outlined,
-                            label: 'Total Terjual',
-                            value: _formatQty(group.totalSold),
-                            unit: uom,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: _SummaryMetric(
-                            icon: Icons.inventory_outlined,
-                            label: 'Sisa Stok',
-                            value: _formatQty(group.balance),
-                            unit: uom,
-                            highlight: true,
+                        Text(
+                          '${items.length} Item',
+                          style: const TextStyle(
+                            color: AppColors.slate,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 12.5,
                           ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 14),
-                    const Text(
-                      'Detail Batch / Lot',
-                      style: TextStyle(
-                        color: AppColors.navy,
-                        fontWeight: FontWeight.w900,
-                        fontSize: 13,
-                      ),
+                  ),
+                  AnimatedRotation(
+                    turns: _expanded ? 0.5 : 0,
+                    duration: const Duration(milliseconds: 180),
+                    child: const Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      color: AppColors.slate,
                     ),
-                    const SizedBox(height: 8),
-                    const _LotHeaderRow(),
-                    if (group.history.isEmpty)
-                        Padding(
-                        padding: const EdgeInsets.only(top: 6),
-                        child: Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 12,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_expanded)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+              child: Column(
+                children: [
+                  for (final group in items)
+                    _ConsignmentItemCard(
+                      group: group,
+                      onOpenEntry: (entry) => widget.onOpenEntry(group, entry),
+                    ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Item summary with stock in, sold, remaining stock, and its history.
+class _ConsignmentItemCard extends StatefulWidget {
+  final _ConsignmentGroup group;
+  final ValueChanged<_ConsignmentEntry> onOpenEntry;
+
+  const _ConsignmentItemCard({required this.group, required this.onOpenEntry});
+
+  @override
+  State<_ConsignmentItemCard> createState() => _ConsignmentItemCardState();
+}
+
+class _ConsignmentItemCardState extends State<_ConsignmentItemCard> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final group = widget.group;
+    final uom = group.uom;
+    final title = group.itemName.isEmpty ? group.name : group.itemName;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: AppColors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            onTap: () => setState(() => _expanded = !_expanded),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: AppColors.navy,
+                            fontWeight: FontWeight.w900,
+                            fontSize: 17,
                           ),
-                          decoration: BoxDecoration(
-                            color: AppColors.surfaceMuted,
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: const Text(
-                            'Belum ada histori pada periode ini.',
-                            style: TextStyle(
+                        ),
+                        if (uom.isNotEmpty) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            'UOM: $uom',
+                            style: const TextStyle(
                               color: AppColors.slate,
                               fontWeight: FontWeight.w600,
-                              fontSize: 11.5,
+                              fontSize: 12.5,
                             ),
                           ),
-                        ),
-                      )
-                    else
-                      for (final entry in group.history)
-                        _LotRow(
-                          entry: entry,
-                          unitLabel: unitLabel,
-                          onTap: () => onOpenEntry(entry),
-                        ),
-                    const SizedBox(height: 10),
-                    const Row(
-                            children: [
-                        Icon(
-                          Icons.info_outline_rounded,
-                          size: 14,
-                          color: AppColors.slate,
-                        ),
-                        SizedBox(width: 6),
-                        Expanded(
-                                child: Text(
-                            'Sisa stok dihitung berurutan per tanggal masuk & terjual',
-                            style: TextStyle(
-                                    color: AppColors.slate,
-                              fontWeight: FontWeight.w600,
-                                    fontSize: 11,
-                                  ),
-                                ),
-                              ),
+                        ],
                       ],
+                    ),
+                  ),
+                  AnimatedRotation(
+                    turns: _expanded ? 0.5 : 0,
+                    duration: const Duration(milliseconds: 180),
+                    child: const Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      color: AppColors.slate,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: _SummaryMetric(
+                        icon: Icons.move_to_inbox_outlined,
+                        label: 'Stok Masuk',
+                        value: _formatQty(group.totalIn),
+                        unit: uom,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _SummaryMetric(
+                        icon: Icons.shopping_cart_outlined,
+                        label: 'Terjual',
+                        value: _formatQty(group.totalSold),
+                        unit: uom,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _SummaryMetric(
+                        icon: Icons.inventory_outlined,
+                        label: 'Sisa Stok',
+                        value: _formatQty(group.balance),
+                        unit: uom,
+                        highlight: true,
+                      ),
                     ),
                   ],
                 ),
-              ),
+                if (_expanded) ...[
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Histori Stok',
+                          style: TextStyle(
+                            color: AppColors.navy,
+                            fontWeight: FontWeight.w900,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () => widget.onOpenEntry(group.summary),
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          foregroundColor: AppColors.primary,
+                        ),
+                        child: const Text('Ringkasan'),
+                      ),
+                    ],
+                  ),
+                  const _LotHeaderRow(),
+                  if (group.history.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 12,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.surfaceMuted,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: const Text(
+                          'Belum ada histori pada periode ini.',
+                          style: TextStyle(
+                            color: AppColors.slate,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 11.5,
+                          ),
+                        ),
+                      ),
+                    )
+                  else
+                    for (final entry in group.history)
+                      _LotRow(
+                        entry: entry,
+                        unitLabel: uom.toLowerCase(),
+                        onTap: () => widget.onOpenEntry(entry),
+                      ),
+                  const SizedBox(height: 10),
+                  const Row(
+                    children: [
+                      Icon(
+                        Icons.info_outline_rounded,
+                        size: 14,
+                        color: AppColors.slate,
+                      ),
+                      SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'Sisa stok dihitung berurutan per tanggal masuk & terjual',
+                          style: TextStyle(
+                            color: AppColors.slate,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 11,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
